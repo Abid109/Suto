@@ -1,0 +1,26 @@
+{
+  "name": "sotto",
+  "version": "1.0.0",
+  "description": "End-to-end encrypted messaging and calling (web app, relay server, Android APK via Capacitor)",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "android:add": "cap add android && node scripts/patch-android.mjs",
+    "android:sync": "cap sync android && node scripts/patch-android.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  }
+}

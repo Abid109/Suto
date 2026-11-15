@@ -1,0 +1,32 @@
+# Continuwuity homeserver config. Replace example.com with your domain.
+# Secrets (registration token, TURN secret) come from environment variables in docker-compose.yml.
+
+[global]
+server_name = "example.com"
+database_path = "/var/lib/continuwuity"
+address = ["0.0.0.0"]
+port = 6167
+
+# Users are created by the Supabase edge function using a registration token,
+# so public sign-up stays closed.
+allow_registration = true
+# registration_token is injected via CONTINUWUITY_REGISTRATION_TOKEN
+
+allow_federation = false          # private deployment; set true to talk to other Matrix servers
+allow_encryption = true
+allow_check_for_updates = false
+max_request_size = 33554432       # 32 MiB: voice notes and media
+
+# TURN credentials handed to clients through /voip/turnServer
+turn_uris = [
+  "turn:turn.example.com:3478?transport=udp",
+  "turn:turn.example.com:3478?transport=tcp",
+  "turns:turn.example.com:5349?transport=tcp",
+]
+# turn_secret is injected via CONTINUWUITY_TURN_SECRET (must equal static-auth-secret in turnserver.conf)
+turn_ttl = 86400
+
+# .well-known so clients and MatrixRTC can discover the LiveKit JWT service.
+[global.well_known]
+client = "https://matrix.example.com"
+rtc_transports = [{ type = "livekit", livekit_service_url = "https://lk-jwt.example.com" }]

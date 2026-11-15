@@ -1,10 +1,13 @@
 node_modules/
-data/
+dist/
 android/
-*.log
+data/
 .env
+.env.*
+!.env.example
+*.log
 .DS_Store
-# Never commit key backups or signing keys
-sotto-key-backup-*.json
+infra/.env
 *.jks
 *.keystore
+sotto-key-backup-*.json

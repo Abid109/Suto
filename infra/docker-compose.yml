@@ -1,0 +1,72 @@
+# Self-hosted Matrix stack for Sotto.
+#   Continuwuity  - lightweight Matrix homeserver
+#   Coturn        - STUN/TURN for 1:1 calls over mobile networks
+#   LiveKit       - SFU for MatrixRTC group calls
+#   lk-jwt-service- issues LiveKit tokens to Matrix users
+#   Caddy         - automatic HTTPS in front of everything
+#
+# Setup: copy .env.example to .env, edit the files in this folder, then `docker compose up -d`.
+# DNS needed: matrix.$DOMAIN, turn.$DOMAIN, livekit.$DOMAIN, lk-jwt.$DOMAIN -> this server.
+# Open ports: 80, 443, 3478/udp+tcp, 5349/tcp, 49160-49200/udp (TURN), 7881/tcp, 50000-50100/udp (LiveKit).
+
+services:
+  homeserver:
+    image: ghcr.io/continuwuity/continuwuity:latest
+    restart: unless-stopped
+    command: ["/sbin/conduwuit", "--config", "/etc/continuwuity/continuwuity.toml"]
+    volumes:
+      - homeserver-db:/var/lib/continuwuity
+      - ./continuwuity.toml:/etc/continuwuity/continuwuity.toml:ro
+    environment:
+      CONTINUWUITY_SERVER_NAME: ${DOMAIN}
+      CONTINUWUITY_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN}
+      CONTINUWUITY_TURN_SECRET: ${TURN_SECRET}
+    networks: [sotto]
+
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    network_mode: host   # TURN needs real UDP ports; host mode avoids NAT inside Docker
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7881:7881/tcp"
+      - "50000-50100:50000-50100/udp"
+    networks: [sotto]
+
+  lk-jwt-service:
+    image: ghcr.io/element-hq/lk-jwt-service:latest
+    restart: unless-stopped
+    environment:
+      LIVEKIT_URL: wss://livekit.${DOMAIN}
+      LIVEKIT_KEY: ${LIVEKIT_KEY}
+      LIVEKIT_SECRET: ${LIVEKIT_SECRET}
+      LK_JWT_PORT: "8080"
+    networks: [sotto]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [sotto]
+    depends_on: [homeserver, livekit, lk-jwt-service]
+
+volumes:
+  homeserver-db:
+  caddy-data:
+
+networks:
+  sotto:
