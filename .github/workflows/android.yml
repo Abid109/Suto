@@ -41,6 +41,9 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Generate app icons
+        run: npx capacitor-assets generate --android --assetPath assets
+
       - name: Patch and sync
         env:
           VERSION_CODE: ${{ github.run_number }}
