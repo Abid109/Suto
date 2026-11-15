@@ -160,7 +160,7 @@ public class MainActivity extends BridgeActivity {
     public synchronized void begin() {
       try {
         closeTmp();
-        tmpFile = File.createTempFile("dl", ".part", getCacheDir());
+        tmpFile = File.createTempFile("sotto-dl", ".part", getCacheDir());
         tmpOut = new FileOutputStream(tmpFile);
       } catch (Exception e) {
         toast("Could not save file: " + e);

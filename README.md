@@ -69,3 +69,17 @@ MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for t
 ## License
 
 MIT
+
+## Voice and video calls
+
+Calls go directly from phone to phone. On mobile data or strict networks that only works through a
+**TURN relay**. If a call connects but nobody can hear or see each other, add one on both phones:
+**Settings > Privacy > Call relay (TURN)**. A free account at [metered.ca](https://www.metered.ca/tools/openrelay/)
+(20 GB/month free) gives you a TURN URL, username and password to paste there. The call screen shows
+"Connecting…", "Connected" or why it failed.
+
+## Message status
+
+Your messages show **Sent**, **Delivered · Unseen**, **Seen** or **Not delivered · Tap to retry**, and chats show
+"typing…". Both phones need a recent build for this. Read receipts and the typing indicator can be turned off in
+Settings > Privacy.
