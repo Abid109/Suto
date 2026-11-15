@@ -1,0 +1,72 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to attach the APK to a GitHub Release on tags
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Set default relay server (optional)
+        env:
+          SERVER_URL: ${{ vars.SOTTO_SERVER_URL }}
+        run: |
+          if [ -n "$SERVER_URL" ]; then
+            printf 'window.SOTTO_CONFIG = { serverUrl: %s };\n' "$(node -p 'JSON.stringify(process.env.SERVER_URL)')" > public/config.js
+          fi
+
+      - name: Generate Android project
+        run: npx cap add android
+
+      - name: Patch and sync
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: |
+          npx cap sync android
+          node scripts/patch-android.mjs
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk sotto-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sotto-debug-apk
+          path: sotto-debug.apk
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: sotto-debug.apk
+          generate_release_notes: true

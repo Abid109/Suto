@@ -1,0 +1,11 @@
+{
+  "appId": "app.sotto.messenger",
+  "appName": "Sotto",
+  "webDir": "public",
+  "android": {
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

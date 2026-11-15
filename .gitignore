@@ -1,0 +1,10 @@
+node_modules/
+data/
+android/
+*.log
+.env
+.DS_Store
+# Never commit key backups or signing keys
+sotto-key-backup-*.json
+*.jks
+*.keystore
