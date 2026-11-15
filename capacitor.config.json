@@ -1,0 +1,8 @@
+{
+  "appId": "app.sotto.messenger",
+  "appName": "Sotto",
+  "webDir": "www",
+  "backgroundColor": "#09090b",
+  "server": { "androidScheme": "https" },
+  "android": { "adjustMarginsForEdgeToEdge": "auto" }
+}
