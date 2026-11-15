@@ -48,6 +48,23 @@ jobs:
       - name: Generate app icons
         run: npx capacitor-assets generate --android --assetPath assets
 
+      # A fixed signing key is what lets a new APK install over the old one and keep its data
+      # (in-app updates). It lives in repository secrets, never in the repo. Without the secrets
+      # (forks, first run) the build falls back to a throw-away debug key.
+      - name: Load signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_PASSWORD" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/sotto-release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/sotto-release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$SIGNING_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the stable release key."
+          else
+            echo "::warning::No SIGNING_KEYSTORE_BASE64 / SIGNING_PASSWORD secrets: building a debug-signed APK (in-app updates will not install over it)."
+          fi
+
       - name: Sync and patch Android project
         env:
           VERSION_CODE: ${{ github.run_number }}
@@ -59,12 +76,18 @@ jobs:
       - name: Check the APK will contain the app unchanged
         run: cmp www/index.html android/app/src/main/assets/public/index.html
 
-      - name: Build debug APK
+      - name: Build APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          if [ -n "$KEYSTORE_PATH" ]; then ./gradlew assembleRelease --no-daemon --stacktrace
+          else ./gradlew assembleDebug --no-daemon --stacktrace; fi
 
+      # The file keeps the name sotto-debug.apk so the README download link keeps working.
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk sotto-debug.apk
+        run: |
+          if [ -n "$KEYSTORE_PATH" ]; then cp android/app/build/outputs/apk/release/app-release.apk sotto-debug.apk
+          else cp android/app/build/outputs/apk/debug/app-debug.apk sotto-debug.apk; fi
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs sotto-debug.apk | head -3 || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +108,10 @@ jobs:
           else
             TAG="test-$(echo "$GITHUB_REF_NAME" | tr '/' '-')"; TITLE="Test build: $GITHUB_REF_NAME"; FLAGS="--prerelease"
           fi
-          NOTES="Build #${{ github.run_number }}, commit ${GITHUB_SHA::7}. Download sotto-debug.apk below and install it (allow 'install unknown apps'). Debug-signed: an older install must be removed first, so back up your key first (Profile > Export key backup)."
+          if [ -n "$KEYSTORE_PATH" ]; then SIGN="Signed with the stable release key: install over the old app and your data is kept (Settings > App update does this in-app)."
+          else SIGN="Debug-signed: an older install must be removed first, so back up your key first (Profile > Export key backup)."; fi
+          # The in-app updater reads "Build #N" below, keep that wording.
+          NOTES="Build #${{ github.run_number }}, commit ${GITHUB_SHA::7}. Download sotto-debug.apk below and install it (allow 'install unknown apps'). $SIGN"
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" sotto-debug.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $FLAGS
 

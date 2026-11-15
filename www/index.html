@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no" />
   <title>Sotto — End-to-End Encrypted Messaging & Calling</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1617,6 +1617,34 @@
       .profile-hero { flex-direction: column; text-align: center; }
       .avatar-actions { justify-content: center; }
       .theme-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    /* App-like behaviour: no zoom, no rubber banding, no tap flash */
+    html, body { touch-action: manipulation; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+    button, a, .btn-icon { -webkit-touch-callout: none; }
+
+    /* Settings page (native-style grouped list) */
+    .modal-backdrop.settings-page { background: var(--bg); backdrop-filter: none; }
+    .settings-page .modal-head { display: none; }
+    .settings-page .modal-body { padding: 0; gap: 0; overflow: hidden; }
+    .settings-page .modal-box { background: var(--bg); height: min(88dvh, 760px); }
+    .sp-header { display: flex; align-items: center; min-height: 56px; padding: 0 8px; position: relative; flex-shrink: 0; }
+    .sp-header .sp-title { position: absolute; left: 56px; right: 56px; text-align: center; font-size: 17px; font-weight: 600; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sp-content { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 16px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; }
+    .sp-section { font-size: 13px; font-weight: 500; color: var(--muted); padding: 10px 8px 6px; }
+    .sp-card { background: var(--surface); border-radius: 18px; overflow: hidden; margin-bottom: 14px; flex-shrink: 0; }
+    .sp-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 0 16px; background: none; border: 0; color: var(--text); font: inherit; font-size: 15.5px; text-align: left; cursor: pointer; }
+    .sp-row + .sp-row { border-top: 1px solid var(--border); }
+    .sp-row:active { background: var(--surface-hover); }
+    .sp-row svg { width: 22px; height: 22px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .sp-row .sp-label { flex: 1; min-width: 0; }
+    .sp-row .sp-chev { width: 18px; height: 18px; color: var(--muted); }
+    .sp-row select { background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 15px; text-align: right; padding: 8px 0 8px 8px; }
+    .sp-update-msg { font-size: 14px; color: var(--muted); line-height: 1.5; padding: 4px 4px 10px; }
+    .sp-bar { height: 6px; border-radius: 3px; background: var(--surface-alt); overflow: hidden; margin: 6px 4px 14px; }
+    .sp-bar > div { height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+    @media (max-width: 640px) {
+      .settings-page .modal-box { height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding-top: env(safe-area-inset-top); }
     }
   </style>
 </head>
@@ -5529,6 +5557,7 @@
 
       let activeDirRefresh = null;
       let activeModalCleanup = null;
+      let settingsSubBack = null;
       function openModal(title, sub, renderFn, opts = {}) {
         if (typeof activeModalCleanup === 'function') {
           try { activeModalCleanup(); } catch {}
@@ -5536,6 +5565,8 @@
         }
         activeDirRefresh = null;
         state.onPresenceChangeHook = null;
+        settingsSubBack = null;
+        $('modalBackdrop').classList.remove('settings-page');
         $('modalTitle').textContent = title;
         $('modalSub').textContent = sub || '';
         const body = $('modalBody');
@@ -5558,6 +5589,8 @@
           activeModalCleanup = null;
         }
         $('modalBackdrop').classList.add('hidden');
+        $('modalBackdrop').classList.remove('settings-page');
+        settingsSubBack = null;
         if (!opts.skipHistory && !nav.applyingPop) {
           let popped = false;
           while (nav.stack.length > 1 && ['lightbox', 'action', 'modal'].includes(nav.stack[nav.stack.length - 1].kind)) {
@@ -5567,6 +5600,21 @@
           if (popped) scheduleHistorySync();
         }
       }
+      // Called by the Android shell for the back button / gesture. Returns true if it consumed it.
+      window.sottoHandleBack = function () {
+        const top = nav.stack[nav.stack.length - 1];
+        const am = $('attachMenu');
+        if (top && top.kind === 'lightbox') { closeMediaLightbox(); return true; }
+        if (top && top.kind === 'action') { closeMsgActionMenu(); return true; }
+        if (am && !am.classList.contains('hidden')) { am.classList.add('hidden'); return true; }
+        if (!$('modalBackdrop').classList.contains('hidden')) {
+          if (settingsSubBack) { settingsSubBack(); return true; }
+          closeModal();
+          return true;
+        }
+        if ($('appView').classList.contains('thread-open')) { goToHomeView(); return true; }
+        return false;
+      };
       $('modalCloseBtn').onclick = () => closeModal();
       $('modalBackdrop').onclick = e => { if (e.target === $('modalBackdrop')) closeModal(); };
 
@@ -6315,9 +6363,11 @@
         return g;
       }
 
-      function openSettingsModal(initialTab = 'appearance') {
-        let activeTab = initialTab;
-        openModal('App settings', 'Customize appearance, chats, alerts, and privacy', (body) => {
+      function openSettingsModal(initialTab = null) {
+        let activeTab = initialTab || 'appearance';
+        let view = initialTab ? 'section' : 'list';
+        openModal('Settings', 'Customize appearance, chats, alerts, and privacy', (body) => {
+          $('modalBackdrop').classList.add('settings-page');
           const tabs = document.createElement('div');
           tabs.className = 'modal-tabs four-tabs';
           const tabDefs = [
@@ -6342,6 +6392,10 @@
             panel.innerHTML = '';
             const s = state.settings;
 
+            if (activeTab === 'update') {
+              panel.appendChild(buildUpdatePanel());
+              return;
+            }
             if (activeTab === 'appearance') {
               // Color Mode
               const mGroup = document.createElement('div');
@@ -6620,9 +6674,184 @@
             }
           };
 
-          renderTab();
-          body.append(tabs, panel);
+          const SECTION_TITLES = { appearance: 'Appearance', chats: 'Chats', notifications: 'Notifications', privacy: 'Privacy & security', update: 'App update' };
+          const ICONS = {
+            user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
+            qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h3M20 17v4"/>',
+            theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+            palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-1-.8-1.4-.8-2.2 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>',
+            chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+            bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2 7.5 2 7.5H4S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+            shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+            download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>',
+            chev: '<path d="M9 6l6 6-6 6"/>'
+          };
+          const svg = (k, cls) => '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + ICONS[k] + '</svg>';
+          const navRow = (icon, label, onClick) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'sp-row';
+            b.innerHTML = svg(icon) + '<span class="sp-label"></span>' + svg('chev', 'sp-chev');
+            b.querySelector('.sp-label').textContent = label;
+            b.onclick = onClick;
+            return b;
+          };
+          const card = (...rows) => { const c = document.createElement('div'); c.className = 'sp-card'; c.append(...rows); return c; };
+          const sectionLabel = (t) => { const d = document.createElement('div'); d.className = 'sp-section'; d.textContent = t; return d; };
+
+          const content = document.createElement('div');
+          content.className = 'sp-content';
+          const render = () => {
+            body.innerHTML = '';
+            content.innerHTML = '';
+            content.scrollTop = 0;
+            const hdr = document.createElement('div');
+            hdr.className = 'sp-header';
+            const back = document.createElement('button');
+            back.type = 'button';
+            back.className = 'btn-icon';
+            back.setAttribute('aria-label', 'Back');
+            back.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>';
+            const title = document.createElement('div');
+            title.className = 'sp-title';
+            hdr.append(back, title);
+
+            if (view === 'list') {
+              settingsSubBack = null;
+              title.textContent = 'Settings';
+              back.onclick = () => closeModal();
+
+              content.append(card(
+                navRow('user', 'Profile & identity', () => openProfileModal()),
+                navRow('qr', 'Contact QR code', () => openQrModal('show'))
+              ));
+
+              content.append(sectionLabel('Preferences'));
+              const themeRow = document.createElement('div');
+              themeRow.className = 'sp-row';
+              themeRow.innerHTML = svg('theme') + '<span class="sp-label">Theme</span>';
+              const sel = document.createElement('select');
+              sel.setAttribute('aria-label', 'Theme');
+              for (const o of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) {
+                const op = document.createElement('option');
+                op.value = o[0];
+                op.textContent = o[1];
+                sel.appendChild(op);
+              }
+              sel.value = state.settings.themeMode || 'system';
+              sel.onchange = () => saveSettings({ ...state.settings, themeMode: sel.value });
+              themeRow.appendChild(sel);
+              const go = (id) => () => { activeTab = id; view = 'section'; render(); };
+              content.append(card(
+                themeRow,
+                navRow('palette', 'Appearance', go('appearance')),
+                navRow('chat', 'Chats', go('chats')),
+                navRow('bell', 'Notifications', go('notifications')),
+                navRow('shield', 'Privacy & security', go('privacy'))
+              ));
+
+              content.append(sectionLabel('About'));
+              content.append(card(navRow('download', 'App update', go('update'))));
+            } else {
+              title.textContent = SECTION_TITLES[activeTab] || 'Settings';
+              const toList = () => { view = 'list'; render(); };
+              settingsSubBack = toList;
+              back.onclick = toList;
+              renderTab();
+              content.append(panel);
+            }
+            body.append(hdr, content);
+          };
+          render();
         });
+      }
+
+      // ───────── In-app update (Android shell only) ─────────
+      const UPDATE_REPO = 'Abid109/Suto';
+      function buildUpdatePanel() {
+        const native = window.SottoUpdate;
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;flex-direction:column';
+        const msg = document.createElement('div');
+        msg.className = 'sp-update-msg';
+        const bar = document.createElement('div');
+        bar.className = 'sp-bar';
+        bar.style.display = 'none';
+        const fill = document.createElement('div');
+        bar.appendChild(fill);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-primary';
+        btn.style.cssText = 'min-height:46px;border-radius:14px;font-weight:600';
+        wrap.append(msg, bar, btn);
+
+        let cur = {};
+        try { cur = native ? JSON.parse(native.info()) : {}; } catch {}
+        let found = null;
+        const reassure = ' Your messages and keys stay on this device during an update.';
+        const setBusy = (on) => { btn.disabled = on; };
+
+        const showCheck = (text) => {
+          msg.textContent = text;
+          bar.style.display = 'none';
+          btn.style.display = '';
+          btn.textContent = 'Check for updates';
+          btn.onclick = check;
+          setBusy(false);
+        };
+
+        async function check() {
+          setBusy(true);
+          msg.textContent = 'Checking…';
+          try {
+            const r = await fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/tags/latest', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+            if (r.status === 404) { showCheck('No published release was found. The project repository must be public for updates to work.'); return; }
+            if (!r.ok) throw new Error('GitHub answered ' + r.status);
+            const rel = await r.json();
+            const build = parseInt(((rel.body || '').match(/Build #(\d+)/) || [])[1] || '0', 10);
+            const asset = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
+            if (!asset || !build) { showCheck('The latest release has no installable APK yet.'); return; }
+            if (build <= (cur.versionCode || 0)) {
+              showCheck('You are on the latest version (' + (cur.versionName || 'build ' + build) + ').');
+              return;
+            }
+            found = { build, url: asset.browser_download_url, size: asset.size };
+            msg.textContent = 'Version 4.0.' + build + ' is available' + (asset.size ? ' (' + (asset.size / 1048576).toFixed(1) + ' MB)' : '') + '. You have ' + (cur.versionName || 'an older build') + '.' + reassure;
+            btn.textContent = 'Download and install';
+            btn.onclick = startDownload;
+            setBusy(false);
+          } catch (e) {
+            showCheck('Could not check for updates: ' + (e.message || e));
+          }
+        }
+
+        function startDownload() {
+          if (!found) return;
+          setBusy(true);
+          bar.style.display = '';
+          fill.style.width = '0%';
+          msg.textContent = 'Downloading…';
+          native.download(found.url);
+        }
+
+        if (!native) {
+          msg.textContent = 'Updates install from the Android app. In a browser you always have the newest version, just reload the page.';
+          btn.style.display = 'none';
+          return wrap;
+        }
+
+        window.__sottoUpd = (m) => {
+          if (!m) return;
+          if (m.type === 'progress') { bar.style.display = ''; fill.style.width = m.pct + '%'; msg.textContent = 'Downloading… ' + m.pct + '%'; }
+          else if (m.type === 'ready') { fill.style.width = '100%'; msg.textContent = 'Downloaded. Android will ask you to confirm the install.'; btn.textContent = 'Install'; btn.onclick = () => native.install(); setBusy(false); native.install(); }
+          else if (m.type === 'needperm') { msg.textContent = m.msg; btn.textContent = 'Install'; btn.onclick = () => native.install(); setBusy(false); }
+          else if (m.type === 'installing') { msg.textContent = 'Confirm the install in the Android dialog. Sotto restarts with all your data.'; setBusy(false); }
+          else if (m.type === 'sigmismatch') { bar.style.display = 'none'; msg.textContent = m.msg; btn.style.display = 'none'; }
+          else if (m.type === 'error') { bar.style.display = 'none'; showCheck('Update failed: ' + m.msg); }
+        };
+
+        showCheck('Installed version: ' + (cur.versionName || 'unknown') + '.' + reassure);
+        return wrap;
       }
 
       function encodeContactCode(idOrPub) {
@@ -7995,7 +8224,7 @@
       }
 
       // Bindings
-      $('setupSettingsBtn').onclick = () => openSettingsModal('appearance');
+      $('setupSettingsBtn').onclick = () => openSettingsModal();
 
       async function handleSetupSubmit() {
         clearSetupError();
@@ -8043,11 +8272,11 @@
       $('newDmBtn').onclick = $('emptyDmBtn').onclick = () => openNewChat('dm');
       $('newGroupBtn').onclick = $('emptyGroupBtn').onclick = () => openNewChat('group');
       $('emptyProfileBtn').onclick = openProfileModal;
-      $('emptySettingsBtn').onclick = () => openSettingsModal('appearance');
+      $('emptySettingsBtn').onclick = () => openSettingsModal();
       $('qrBtn').onclick = $('emptyQrBtn').onclick = () => openQrModal('show');
       $('joinCodeBtn').onclick = openJoinModal;
       $('threadProfileBtn').onclick = () => openThreadInfoModal('theme');
-      $('settingsBtn').onclick = () => openSettingsModal('appearance');
+      $('settingsBtn').onclick = () => openSettingsModal();
       $('identityBtn').onclick = openProfileModal;
       $('copyUrlBtn').onclick = async () => {
         const url = isHttpOrigin(location.origin) ? location.origin : getActiveOrigin();

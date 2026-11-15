@@ -3,20 +3,26 @@ package app.sotto.messenger;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.Signature;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
@@ -25,6 +31,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,7 +86,24 @@ public class MainActivity extends BridgeActivity {
     WebSettings settings = webView.getSettings();
     settings.setMediaPlaybackRequiresUserGesture(false); // let remote call audio autoplay
 
+    // The app is an app, not a web page: no pinch zoom.
+    settings.setSupportZoom(false);
+    settings.setBuiltInZoomControls(false);
+    settings.setDisplayZoomControls(false);
+
     webView.addJavascriptInterface(new DownloadBridge(), "SottoAndroid");
+    webView.addJavascriptInterface(new UpdateBridge(), "SottoUpdate");
+
+    // Back button / gesture: let the web app step back (close sheet, leave chat, ...) first.
+    // Only when it has nothing to close do we send the app to the background.
+    getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+      @Override
+      public void handleOnBackPressed() {
+        getBridge().getWebView().evaluateJavascript(
+            "(function(){try{return !!(window.sottoHandleBack&&window.sottoHandleBack());}catch(e){return false;}})()",
+            value -> { if (!"true".equals(value)) moveTaskToBack(true); });
+      }
+    });
 
     webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
       @Override
@@ -240,5 +268,137 @@ public class MainActivity extends BridgeActivity {
       resolver.update(uri, done, null, null);
     }
     return where;
+  }
+
+  // ───────────────────────── in-app update ─────────────────────────
+  private static final String UPDATE_URL_PREFIX = "https://github.com/Abid109/Suto/releases/download/";
+  private volatile boolean updateBusy = false;
+
+  private void emitUpdate(JSONObject o) {
+    final String js = "window.__sottoUpd&&window.__sottoUpd(" + o.toString() + ")";
+    runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(js, null));
+  }
+
+  private void emitUpdate(String type, String msg, int pct) {
+    try {
+      JSONObject o = new JSONObject();
+      o.put("type", type);
+      if (msg != null) o.put("msg", msg);
+      o.put("pct", pct);
+      emitUpdate(o);
+    } catch (Exception ignored) { }
+  }
+
+  private File updateFile() {
+    File dir = new File(getCacheDir(), "updates");
+    dir.mkdirs();
+    return new File(dir, "sotto-update.apk");
+  }
+
+  private Set<String> signers(android.content.pm.SigningInfo si) {
+    Set<String> out = new HashSet<>();
+    if (si == null) return out;
+    Signature[] arr = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+    if (arr != null) for (Signature sg : arr) out.add(sg.toCharsString());
+    return out;
+  }
+
+  /** Called from JavaScript. Downloads happen on a worker thread; results arrive via window.__sottoUpd. */
+  private class UpdateBridge {
+    @JavascriptInterface
+    public String info() {
+      try {
+        PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+        long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? pi.getLongVersionCode() : pi.versionCode;
+        JSONObject o = new JSONObject();
+        o.put("versionName", pi.versionName);
+        o.put("versionCode", code);
+        return o.toString();
+      } catch (Exception e) {
+        return "{}";
+      }
+    }
+
+    @JavascriptInterface
+    public void download(final String url) {
+      if (url == null || !url.startsWith(UPDATE_URL_PREFIX)) { emitUpdate("error", "Unexpected update address", 0); return; }
+      if (updateBusy) return;
+      updateBusy = true;
+      new Thread(() -> {
+        File out = updateFile();
+        File part = new File(out.getParentFile(), "sotto-update.part");
+        HttpURLConnection c = null;
+        try {
+          c = (HttpURLConnection) new URL(url).openConnection();
+          c.setConnectTimeout(20000);
+          c.setReadTimeout(30000);
+          c.setInstanceFollowRedirects(true);
+          if (c.getResponseCode() != 200) throw new IllegalStateException("Server answered " + c.getResponseCode());
+          long total = c.getContentLengthLong();
+          long done = 0;
+          int last = -1;
+          try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(part)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+              o.write(buf, 0, n);
+              done += n;
+              int pct = total > 0 ? (int) (done * 100 / total) : 0;
+              if (pct != last) { last = pct; emitUpdate("progress", null, pct); }
+            }
+          }
+          if (total > 0 && done != total) throw new IllegalStateException("Download was cut off");
+          if (out.exists()) out.delete();
+          if (!part.renameTo(out)) throw new IllegalStateException("Could not store the update");
+          emitUpdate("ready", null, 100);
+        } catch (Exception e) {
+          part.delete();
+          emitUpdate("error", String.valueOf(e.getMessage() != null ? e.getMessage() : e), 0);
+        } finally {
+          if (c != null) c.disconnect();
+          updateBusy = false;
+        }
+      }).start();
+    }
+
+    @JavascriptInterface
+    public void install() {
+      runOnUiThread(() -> {
+        try {
+          File apk = updateFile();
+          if (!apk.exists()) { emitUpdate("error", "Update file is missing, download it again", 0); return; }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            emitUpdate("needperm", "Allow Sotto to install updates, then tap Install again", 0);
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+          }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageInfo arch = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
+            PackageInfo cur = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+            if (arch == null || !getPackageName().equals(arch.packageName)) {
+              apk.delete();
+              emitUpdate("error", "The downloaded file is not a Sotto update", 0);
+              return;
+            }
+            Set<String> a = signers(arch.signingInfo);
+            Set<String> b = signers(cur.signingInfo);
+            boolean same = false;
+            for (String x : a) if (b.contains(x)) same = true;
+            if (!same) {
+              emitUpdate("sigmismatch", "This build is signed with a different key, so Android cannot update in place. Export your key backup, uninstall, install the new APK and import the backup.", 0);
+              return;
+            }
+          }
+          Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", apk);
+          Intent i = new Intent(Intent.ACTION_VIEW);
+          i.setDataAndType(uri, "application/vnd.android.package-archive");
+          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+          startActivity(i);
+          emitUpdate("installing", null, 100);
+        } catch (Exception e) {
+          emitUpdate("error", String.valueOf(e), 0);
+        }
+      });
+    }
   }
 }

@@ -83,3 +83,16 @@ Calls go directly from phone to phone. On mobile data or strict networks that on
 Your messages show **Sent**, **Delivered · Unseen**, **Seen** or **Not delivered · Tap to retry**, and chats show
 "typing…". Both phones need a recent build for this. Read receipts and the typing indicator can be turned off in
 Settings > Privacy.
+
+## In-app updates (Settings > App update)
+
+The app checks the **latest** release of this repo, downloads the APK and hands it to Android's installer. Because the new APK is installed *over* the old one, chats and keys are kept.
+
+This only works when every build is signed with the **same key**. Add two repository secrets once (Settings > Secrets and variables > Actions):
+
+| Secret | Value |
+| --- | --- |
+| `SIGNING_KEYSTORE_BASE64` | the keystore file, base64 encoded (`base64 -w0 sotto-release.jks`) |
+| `SIGNING_PASSWORD` | the keystore password (key alias is `sotto`) |
+
+Keep a private copy of the keystore. Never commit it: whoever has it can publish updates that install over your app. The repository must stay public so the app can read the releases. The first build signed with this key needs one uninstall/reinstall (export your key backup first); every update after that keeps your data.
