@@ -2626,6 +2626,65 @@
         safeStorage.set(LOCAL_STORE_KEY, JSON.stringify(trimmed));
       }
 
+      // localStorage holds only a few MB, and saveLocalStore() drops photo/video/file payloads
+      // from it when it fills up, after which they can never be opened or downloaded again.
+      // IndexedDB has far more room, so media messages (already end-to-end encrypted) are also
+      // kept here and put back into a chat whenever localStorage has evicted them.
+      const mediaVault = (() => {
+        let dbp = null;
+        const open = () => dbp || (dbp = new Promise((resolve, reject) => {
+          try {
+            const req = indexedDB.open('sotto_media_v1', 1);
+            req.onupgradeneeded = () => {
+              const os = req.result.createObjectStore('msgs', { keyPath: 'id' });
+              os.createIndex('roomId', 'roomId', { unique: false });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          } catch (e) { reject(e); }
+        }));
+        const run = async (mode, fn) => {
+          const db = await open();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction('msgs', mode);
+            const out = fn(tx.objectStore('msgs'));
+            tx.oncomplete = () => resolve(out);
+            tx.onerror = tx.onabort = () => reject(tx.error);
+          });
+        };
+        return {
+          async put(msg) { try { await run('readwrite', os => { os.put(msg); }); } catch {} },
+          async del(id) { try { await run('readwrite', os => { os.delete(id); }); } catch {} },
+          async delRoom(roomId) {
+            try {
+              await run('readwrite', os => {
+                const req = os.index('roomId').openKeyCursor(IDBKeyRange.only(roomId));
+                req.onsuccess = () => { const c = req.result; if (c) { os.delete(c.primaryKey); c.continue(); } };
+              });
+            } catch {}
+          },
+          async getMany(ids) {
+            const found = new Map();
+            try {
+              await run('readonly', os => {
+                for (const id of ids) {
+                  const req = os.get(id);
+                  req.onsuccess = () => { if (req.result) found.set(id, req.result); };
+                }
+              });
+            } catch {}
+            return found;
+          }
+        };
+      })();
+
+      async function restoreEvictedMedia(msgs) {
+        const ids = msgs.filter(m => m && m.mediaEvicted).map(m => m.id);
+        if (!ids.length) return msgs;
+        const found = await mediaVault.getMany(ids);
+        return msgs.map(m => (m && m.mediaEvicted && found.get(m.id)) || m);
+      }
+
       function publicProfileOf(id) {
         return {
           id: id.userId,
@@ -3089,6 +3148,9 @@
       }
 
       function saveMsgToLocalCache(msg) {
+        if ((msg.kind === 'image' || msg.kind === 'video' || msg.kind === 'file') && msg.ciphertext && !msg.deleted) {
+          mediaVault.put(msg);
+        }
         const store = loadLocalStore();
         const arr = store.messages[msg.roomId] || [];
         if (!arr.some(m => m.id === msg.id)) {
@@ -3405,6 +3467,7 @@
         delete store.reactions[roomId];
         delete store.deletedIds[roomId];
         saveLocalStore(store);
+        mediaVault.delRoom(roomId);
 
         state.rawMessages[roomId] = [];
         state.messagesByRoom[roomId] = [];
@@ -3438,6 +3501,7 @@
         if (!store.deletedRooms) store.deletedRooms = {};
         store.deletedRooms[roomId] = Date.now();
         saveLocalStore(store);
+        mediaVault.delRoom(roomId);
 
         state.rooms = state.rooms.filter(r => r.id !== roomId);
         delete state.rawMessages[roomId];
@@ -3992,11 +4056,11 @@
             for (const m of state.rawMessages[roomId]) { state.seenMsgIds.add(m.id); saveMsgToLocalCache(m); }
             state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           } catch {
-            state.rawMessages[roomId] = (store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me');
+            state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me'));
             state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           }
         } else {
-          state.rawMessages[roomId] = (store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me');
+          state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me'));
           for (const m of state.rawMessages[roomId]) state.seenMsgIds.add(m.id);
           state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           if (state.transport === 'mqtt' && state.mqtt) {
@@ -4098,6 +4162,7 @@
         store.deletedIds[d.roomId][d.msgId] = scope;
         if (!state.deletedByRoom[d.roomId]) state.deletedByRoom[d.roomId] = {};
         state.deletedByRoom[d.roomId][d.msgId] = scope;
+        mediaVault.del(d.msgId);
 
         if (scope === 'me') {
           if (Array.isArray(store.messages[d.roomId])) {

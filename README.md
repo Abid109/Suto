@@ -8,10 +8,15 @@ All Android-specific behaviour lives outside it, in `scripts/MainActivity.java`.
 
 ## Get the APK
 
-1. Open the **Actions** tab, pick the latest **Build APK** run (or click **Run workflow**).
-2. Download the **sotto-debug-apk** artifact, unzip it, install `sotto-debug.apk`
-   (allow "install unknown apps"). If an older build is installed, uninstall it first.
-3. Push a tag like `v1.0.0` to also get the APK attached to a GitHub Release.
+**[Download the latest APK](https://github.com/Abid109/Suto/releases/latest/download/sotto-debug.apk)** (built from `main`), or open
+the **Releases** section on the right of the repo's Code page. Install `sotto-debug.apk`
+(allow "install unknown apps"). If an older build is installed, back up your key
+(Profile > Export key backup) and uninstall it first.
+
+- Every push to `main` rebuilds the APK and replaces the **latest** release.
+- Every push to another branch publishes a pre-release named `test-<branch>`, so a fix can be tried before merging.
+- The raw build is also in the **Actions** tab (pick a **Build APK** run, download the **sotto-debug-apk** artifact).
+- Push a tag like `v1.0.0` to also get the APK attached to a versioned release.
 
 No secrets or accounts are needed. The APK is debug-signed: fine for sideloading, not for the Play Store.
 

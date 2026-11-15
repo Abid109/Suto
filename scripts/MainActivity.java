@@ -40,6 +40,7 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
   private static final int REQ_MEDIA = 7001;
   private PermissionRequest pending;
+  private boolean bridgeChecked = false;
 
   // Chunked transfer state (one download at a time).
   private File tmpFile;
@@ -47,9 +48,10 @@ public class MainActivity extends BridgeActivity {
 
   private static final String DOWNLOAD_SHIM_JS =
       "(function(){"
-    + "if(window.__sottoDownloadShim||!window.SottoAndroid)return;window.__sottoDownloadShim=true;"
+    + "if(window.__sottoDownloadShim)return;window.__sottoDownloadShim=true;"
     + "var nativeClick=HTMLAnchorElement.prototype.click;"
-    + "function wants(a){return a&&a.hasAttribute&&a.hasAttribute('download')&&/^(blob:|data:)/.test(a.href);}"
+    // SottoAndroid is looked up at click time, not install time, so a late bridge still works.
+    + "function wants(a){return a&&a.hasAttribute&&a.hasAttribute('download')&&window.SottoAndroid&&/^(blob:|data:)/.test(a.href);}"
     + "function toB64(u8){var s='';for(var i=0;i<u8.length;i+=0x8000){s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));}return btoa(s);}"
     + "function save(a){"
     +   "var name=a.getAttribute('download')||'download';"
@@ -87,6 +89,14 @@ public class MainActivity extends BridgeActivity {
       public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);
         view.evaluateJavascript(DOWNLOAD_SHIM_JS, null);
+        // A JavaScript interface is only visible to pages loaded after it was registered. If the
+        // very first page load beat it, reload once so downloads (photos, files, key backup) work.
+        if (!bridgeChecked) {
+          bridgeChecked = true;
+          view.evaluateJavascript("typeof window.SottoAndroid", value -> {
+            if (value != null && value.contains("undefined")) view.reload();
+          });
+        }
       }
     });
   }
@@ -153,7 +163,7 @@ public class MainActivity extends BridgeActivity {
         tmpFile = File.createTempFile("dl", ".part", getCacheDir());
         tmpOut = new FileOutputStream(tmpFile);
       } catch (Exception e) {
-        toast("Could not save file");
+        toast("Could not save file: " + e);
       }
     }
 
@@ -163,6 +173,7 @@ public class MainActivity extends BridgeActivity {
         if (tmpOut != null) tmpOut.write(Base64.decode(base64, Base64.DEFAULT));
       } catch (Exception e) {
         closeTmp();
+        toast("Could not save file: " + e);
       }
     }
 
@@ -176,7 +187,7 @@ public class MainActivity extends BridgeActivity {
         String where = copyToDownloads(tmpFile, name, mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
         toast("Saved to " + where + ": " + name);
       } catch (Exception e) {
-        toast("Could not save " + name);
+        toast("Could not save " + name + ": " + e);
       } finally {
         if (tmpFile != null) tmpFile.delete();
         tmpFile = null;
@@ -188,7 +199,7 @@ public class MainActivity extends BridgeActivity {
       closeTmp();
       if (tmpFile != null) tmpFile.delete();
       tmpFile = null;
-      toast("Could not save file");
+      toast("Could not read file: " + reason);
     }
   }
 

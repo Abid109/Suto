@@ -2,11 +2,13 @@ name: Build APK
 
 on:
   push:
+    branches: ['**']
+    tags: ['v*']      # not "latest"/"test-*": those release tags are created by this workflow itself
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write   # attach APKs to releases on v* tags
+  contents: write   # publish APKs to Releases
 
 concurrency:
   group: build-apk-${{ github.ref }}
@@ -69,6 +71,23 @@ jobs:
           name: sotto-debug-apk
           path: sotto-debug.apk
           if-no-files-found: error
+
+      # Direct, unzipped APK download on the repo's Releases section.
+      #   main            -> release "latest"            (README links to it)
+      #   any other branch -> prerelease "test-<branch>"  (for trying a fix before merging)
+      - name: Publish APK to Releases
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            TAG=latest; TITLE="Sotto APK (latest from main)"; FLAGS="--latest"
+          else
+            TAG="test-$(echo "$GITHUB_REF_NAME" | tr '/' '-')"; TITLE="Test build: $GITHUB_REF_NAME"; FLAGS="--prerelease"
+          fi
+          NOTES="Build #${{ github.run_number }}, commit ${GITHUB_SHA::7}. Download sotto-debug.apk below and install it (allow 'install unknown apps'). Debug-signed: an older install must be removed first, so back up your key first (Profile > Export key backup)."
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" sotto-debug.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $FLAGS
 
       - name: Attach to GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
