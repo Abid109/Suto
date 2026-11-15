@@ -22,7 +22,9 @@ On start the app looks for a relay server. If none answers, it uses the built-in
 hosting and no credit card. Message contents are end-to-end encrypted by the app.
 
 Things to know about that mode:
-- Public brokers are shared test servers with no uptime promise. If one is down the app tries the next.
+- Public brokers are shared test servers with no uptime promise, and they do not share messages with each other.
+  So the app stays connected to **all** of them at once, publishes every message to each, and drops the duplicate
+  copies on arrival. This is what lets two phones talk even if they can only reach different brokers.
 - Brokers can see **metadata** (who connects, when, topic names), not message contents.
 - Calls use public STUN only. On strict mobile/corporate networks a call may fail to connect without a TURN relay.
 - **Back up your key** (Profile > Export key backup). Your identity lives only on the phone;
