@@ -1,70 +1,64 @@
 # Sotto
 
-Production-style end-to-end encrypted messenger for Android: text, voice notes, and 1:1 audio/video calls.
-React + Vite + TypeScript + Tailwind, wrapped as an APK with Capacitor and built by GitHub Actions.
+End-to-end encrypted messaging, voice notes and calls. The whole app is one file,
+[`www/index.html`](www/index.html), packaged as an Android APK with Capacitor and built by GitHub Actions.
 
-**Hybrid architecture**
+**The APK contains `www/index.html` unchanged.** Every build verifies that (`cmp` step in the workflow).
+All Android-specific behaviour lives outside it, in `scripts/MainActivity.java`.
 
-| Plane | Tech | Does |
-| --- | --- | --- |
-| Control | Supabase (Auth, Postgres + RLS, Edge Function) | Sign-up, profiles, friend discovery and requests |
-| Data / E2EE | Matrix (`matrix-js-sdk`, Rust crypto) on a self-hosted Continuwuity server | Megolm-encrypted rooms, voice notes, call signalling |
-| Calls | WebRTC via Matrix (`m.call.*`), Coturn for TURN, LiveKit + lk-jwt-service for MatrixRTC | 1:1 calls now; group-call infra ready |
+## Get the APK
 
-Supabase never sees messages. Matrix stores only ciphertext. Voice notes are encrypted on the device (AES-256-CTR, per the Matrix spec) before upload.
+1. Open the **Actions** tab, pick the latest **Build APK** run (or click **Run workflow**).
+2. Download the **sotto-debug-apk** artifact, unzip it, install `sotto-debug.apk`
+   (allow "install unknown apps"). If an older build is installed, uninstall it first.
+3. Push a tag like `v1.0.0` to also get the APK attached to a GitHub Release.
 
-## 1. Set up the backend
+No secrets or accounts are needed. The APK is debug-signed: fine for sideloading, not for the Play Store.
 
-### Supabase
-1. Create a project. In the SQL editor, run `supabase/schema.sql`.
-2. Deploy the function and set its secrets:
-   ```bash
-   supabase functions deploy provision-matrix-user
-   supabase secrets set MATRIX_BASE_URL=https://matrix.example.com \
-     MATRIX_SERVER_NAME=example.com \
-     MATRIX_REGISTRATION_TOKEN=<same as infra/.env> \
-     MATRIX_PASSWORD_SECRET=$(openssl rand -hex 32)
-   ```
-   Keep `MATRIX_PASSWORD_SECRET` stable: each user's Matrix password is derived from it.
-3. Auth settings: email confirmation can be left on or off. Both flows work.
+## How it connects (free, no server)
 
-### Matrix + TURN + LiveKit (one VPS)
-```bash
-cd infra
-cp .env.example .env          # fill in the secrets (openssl rand -hex 24)
-# replace example.com in continuwuity.toml, turnserver.conf, livekit.yaml
-# make TURN_SECRET == static-auth-secret, LIVEKIT_KEY/SECRET == keys in livekit.yaml
-docker compose up -d
-```
-DNS: `matrix.`, `livekit.`, `lk-jwt.` and `turn.` subdomains pointing at the server. Open ports are listed at the top of `docker-compose.yml`.
+On start the app looks for a relay server. If none answers, it uses the built-in
+**public MQTT brokers** (EMQX, HiveMQ, Mosquitto test) over `wss://`, so it works with no
+hosting and no credit card. Message contents are end-to-end encrypted by the app.
 
-## 2. Build the APK
+Things to know about that mode:
+- Public brokers are shared test servers with no uptime promise. If one is down the app tries the next.
+- Brokers can see **metadata** (who connects, when, topic names), not message contents.
+- Calls use public STUN only. On strict mobile/corporate networks a call may fail to connect without a TURN relay.
+- **Back up your key** (Profile > Export key backup). Your identity lives only on the phone;
+  losing it without a backup means losing your history and your identity.
 
-Add these **GitHub secrets** (Settings > Secrets and variables > Actions):
+## What the Android wrapper adds
 
-`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_MATRIX_BASE_URL`, `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL`
+| Problem in a WebView | Fix in `scripts/MainActivity.java` |
+| --- | --- |
+| `getUserMedia()` (voice notes, calls, QR scan) is silently denied | Permission handler that requests mic/camera, then grants |
+| `<a download href="blob:...">` does nothing, so key backups, photos, files and QR codes would not save | Injected shim hands the bytes to Java, which writes to **Downloads** |
+| Android 15 draws under the status bar | `adjustMarginsForEdgeToEdge: 'auto'` |
+| Remote call audio will not autoplay | `setMediaPlaybackRequiresUserGesture(false)` |
 
-Push to any branch (or run the workflow manually). Download **sotto-debug-apk** from the run's artifacts. Pushing a `v*` tag also attaches the APK to a GitHub Release. The APK is debug-signed (fine for sideloading; use your own keystore for the Play Store).
+`scripts/patch-android.mjs` adds the manifest permissions (INTERNET, RECORD_AUDIO, CAMERA,
+MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for the keyboard.
 
-Local development:
-```bash
-cp .env.example .env     # fill in
-npm install && npm run dev
-npm run cap:add && npm run cap:sync   # needs JDK 21 + Android SDK to go further
-```
+## Develop
 
-## Notes on implementation choices
-- One `MatrixClient` per session (module singleton in `src/lib/matrixClient.ts`) to avoid IndexedDB crypto-store corruption in WebView.
-- Modern Rust crypto only: `initRustCrypto()` / `getCrypto()`.
-- `@swc/core` is pinned (`overrides` in `package.json`) because newer releases break `vite-plugin-top-level-await`.
-- The workflow uses JDK 21, not 17, because Capacitor 7 targets Java 21.
-- `MainActivity` overrides the WebView permission handler so `getUserMedia()` works.
+- Edit `www/index.html`, push, and the workflow rebuilds the APK.
+- Preview in a browser: `npm run serve`, then open http://localhost:8080 (mic/camera work on localhost).
+- Local APK build (needs JDK 21 and the Android SDK):
+  ```bash
+  npm ci
+  npx cap add android
+  npm run icons
+  npm run cap:sync
+  cd android && ./gradlew assembleDebug
+  ```
+- Icons come from `assets/` (`icon-only.png`, `icon-foreground.png`, `icon-background.png`).
 
-## Limits
-- Not independently audited. Do not rely on it for high-risk use.
-- Calls are 1:1 only in the UI; the LiveKit stack is provisioned for MatrixRTC group calls but not wired into the app yet.
-- Federation is off by default.
-- The Matrix password is derived server-side and returned to the signed-in owner; anyone who controls your Supabase service role could mint it. Treat Supabase secrets as the root of trust.
-- `legacy/` holds the earlier prototype app and relay server for reference.
+## Other branches
 
-MIT licensed.
+- `matrix-architecture`: React + Matrix + Supabase version (needs a self-hosted server).
+- `supabase-react-wip`: unfinished Supabase-only rewrite. Its SQL schema and crypto tests passed; the app did not.
+
+## License
+
+MIT

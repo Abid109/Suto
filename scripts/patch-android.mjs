@@ -1,7 +1,7 @@
 // Patches the generated android/ project after `cap add android` / `cap sync`:
 //  - manifest permissions + optional hardware features
 //  - soft-input resize so the chat composer stays above the keyboard
-//  - MainActivity with a WebChromeClient permission handler (camera / microphone)
+//  - MainActivity: camera/microphone permission handler + download shim (blob: key backups, files)
 //  - versionCode / versionName from CI
 import fs from 'node:fs';
 import path from 'node:path';
