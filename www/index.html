@@ -760,6 +760,18 @@
       gap: 5px;
     }
     .hide-meta .msg-foot { display: none; }
+    .msg-foot { flex-wrap: wrap; max-width: 100%; }
+    .msg-status { font-weight: 600; white-space: nowrap; }
+    .msg-status.st-seen { color: #3B82F6; }
+    .msg-status.st-failed { color: #DC2626; cursor: pointer; text-decoration: underline; }
+    .typing-text { color: var(--ok); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    .typing-dots { display: inline-flex; align-items: center; gap: 3px; }
+    .typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .3; animation: typingBlink 1.2s infinite; }
+    .typing-dots i:nth-child(2) { animation-delay: .2s; }
+    .typing-dots i:nth-child(3) { animation-delay: .4s; }
+    @keyframes typingBlink { 0%, 60%, 100% { opacity: .25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
+    .room-preview.typing { color: var(--ok); font-weight: 600; }
+    .typing-bubble { padding: 12px 16px; color: var(--muted); }
 
     /* Reply Banner in Composer */
     .reply-bar {
@@ -1922,9 +1934,12 @@
   <!-- Active Call Stage -->
   <div id="callStage" class="call-stage hidden">
     <div class="call-head">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0">
-        <span id="callRoomTitle" style="font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Call</span>
-        <span id="callTimer" class="mono" style="font-size:12px;color:#A1A1AA;flex-shrink:0">DTLS-SRTP · 00:00</span>
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <span id="callRoomTitle" style="font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Call</span>
+          <span id="callTimer" class="mono" style="font-size:12px;color:#A1A1AA;flex-shrink:0">DTLS-SRTP · 00:00</span>
+        </div>
+        <div id="callStatus" style="font-size:12px;color:#A1A1AA;margin-top:3px;line-height:1.35"></div>
       </div>
     </div>
     <div id="callGrid" class="call-grid"></div>
@@ -1955,18 +1970,35 @@
       const CHAT_THEMES_KEY = 'sotto_chat_themes_v1';
       const SERVER_URL_KEY = 'sotto_server_url_v1';
       const LOCAL_STORE_KEY = 'sotto_local_store_v1';
+      const RECEIPTS_KEY = 'sotto_receipts_v1';
+      const RECEIPTS_EPOCH_KEY = 'sotto_receipts_epoch_v1';
       const MESH_PREFIX = 'sotto/v1/mesh';
       const BUILTIN_WSS_RELAYS = [
         'wss://broker.emqx.io:8084/mqtt',
         'wss://broker.hivemq.com:8884/mqtt',
         'wss://test.mosquitto.org:8081/mqtt'
       ];
-      const ICE_SERVERS = {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-      };
+      const TURN_KEY = 'sotto_turn_v1';
+      const STUN_SERVERS = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+      ];
+      function loadTurnConfig() {
+        try {
+          const o = JSON.parse(safeStorage.get(TURN_KEY) || '{}');
+          return { urls: String(o.urls || ''), username: String(o.username || ''), credential: String(o.credential || '') };
+        } catch { return { urls: '', username: '', credential: '' }; }
+      }
+      function saveTurnConfig(cfg) { safeStorage.set(TURN_KEY, JSON.stringify(cfg)); }
+      // STUN always; TURN (relay) added when the user has entered one.
+      function getIceConfig() {
+        const t = loadTurnConfig();
+        const urls = t.urls.split(/[\s,]+/).filter(Boolean);
+        const servers = [...STUN_SERVERS];
+        if (urls.length) servers.push({ urls, username: t.username, credential: t.credential });
+        return { iceServers: servers, iceCandidatePoolSize: 2 };
+      }
 
       const ACCENT_OPTIONS = [
         { id: 'slate', label: 'Slate', hex: '#0F172A' },
@@ -2013,6 +2045,8 @@
         dndEnabled: false,
         showOnlineStatus: true,
         shareOnlineStatus: true,
+        sendReadReceipts: true,
+        shareTyping: true,
         hiddenPresenceUsers: {}
       };
 
@@ -2808,6 +2842,15 @@
         deletedByRoom: {},
         replyTo: null,
         seenMsgIds: new Set(),
+        receipts: loadReceipts(),
+        retryAt: {},
+        autoResentAt: {},
+        typing: {},
+        typingShown: {},
+        typingActive: false,
+        typingRoomId: null,
+        typingSentAt: 0,
+        typingTimer: null,
         roomKeys: new Map(),
         meshUsers: new Map(),
         presenceByUser: new Map(),
@@ -2825,6 +2868,9 @@
         peerConns: new Map(),
         remoteStreams: new Map(),
         pendingIce: new Map(),
+        callAudio: new Map(),
+        remoteCam: new Map(),
+        audioBlocked: false,
         audioEnabled: true,
         videoEnabled: true,
         callTimerInt: null,
@@ -3349,6 +3395,8 @@
         if (d.wantReply && isOnline && canSharePresenceTo(d.userId)) {
           sendTargetedPresence(d.userId, true, false);
         }
+        // They just came online: resend anything of ours they never confirmed.
+        if (isOnline && !prev?.online) setTimeout(() => resendUnacked(d.userId), 1500);
         refreshPresenceUI();
       }
 
@@ -3442,7 +3490,7 @@
               <span class="room-time mono">${fmtTime(r.updatedAt)}</span>
             </div>
             <div class="room-meta-line">
-              <div class="room-preview">${r.type === 'group' ? `${(r.memberIds || []).length} members · ` : ''}${escapeHtml(preview)}</div>
+              <div class="room-preview${state.typingShown[r.id] ? ' typing' : ''}">${state.typingShown[r.id] ? escapeHtml(state.typingShown[r.id]) + '…' : `${r.type === 'group' ? `${(r.memberIds || []).length} members · ` : ''}${escapeHtml(preview)}`}</div>
               ${badges}
             </div>
             ${state.activeCalls[r.id] ? '<div style="font-size:11px;color:var(--ok);font-weight:600">Call in progress</div>' : ''}
@@ -3759,6 +3807,11 @@
         renderRooms();
         if (state.activeRoomId === m.roomId) renderMessages();
         if (!isHistory && !dec.deleted) notifyIncomingMessage(m, room, dec);
+        if (m.senderId !== state.identity.userId) {
+          clearTypingFor(m.roomId, m.senderId);
+          // Delivered to this phone (1), or already on screen so also seen (2).
+          sendReceipts(m.roomId, [m], viewingRoom(m.roomId) ? 2 : 1);
+        }
       }
 
       async function upsertRoom(room) {
@@ -3812,8 +3865,321 @@
               ? `<span class="inline-status ${pres.online ? 'online' : 'offline'}"><span class="inline-status-dot"></span>${escapeHtml(pres.label)}</span> · `
               : (pres.reason === 'user_off' ? '<span class="inline-status offline">Status off</span> · ' : ''))
           : '';
-        $('threadSub').innerHTML = `${statusPart}E2E · ${(room.memberIds || []).length} members · v${escapeHtml(String(room.keyVersion))}${escapeHtml(muted)}${escapeHtml(bioSnippet)}`;
+        const typingLabel = typingNames(room.id);
+        const livePart = typingLabel ? `${typingMarkup(typingLabel)} · ` : statusPart;
+        $('threadSub').innerHTML = `${livePart}E2E · ${(room.memberIds || []).length} members · v${escapeHtml(String(room.keyVersion))}${escapeHtml(muted)}${escapeHtml(bioSnippet)}`;
       }
+
+      // ───────── delivery status (Sent / Delivered / Seen / Not delivered) ─────────
+      // The relay is a public broker with no message storage, so delivery is confirmed by the
+      // other phone: it sends a small "receipt" (level 1 = delivered, 2 = seen) straight to the
+      // sender's inbox. No receipt within UNDELIVERED_AFTER_MS means the message did not arrive.
+      const UNDELIVERED_AFTER_MS = 20000;
+      const TYPING_TTL_MS = 6000;
+      const TYPING_REFRESH_MS = 2500;
+      const TYPING_IDLE_MS = 4000;
+      const RECEIPTS_EPOCH = (() => {
+        let v = Number(safeStorage.get(RECEIPTS_EPOCH_KEY));
+        if (!v) { v = Date.now(); safeStorage.set(RECEIPTS_EPOCH_KEY, String(v)); }
+        return v;
+      })();
+      const STATUS_LABEL = {
+        sent: '✓ Sent',
+        delivered: '✓✓ Delivered · Unseen',
+        seen: '✓✓ Seen',
+        failed: '⚠ Not delivered · Tap to retry'
+      };
+
+      function loadReceipts() {
+        try {
+          const o = JSON.parse(safeStorage.get(RECEIPTS_KEY) || '{}');
+          return (o && typeof o === 'object') ? o : {};
+        } catch { return {}; }
+      }
+      let receiptsSaveTimer = null;
+      function scheduleReceiptsSave() {
+        clearTimeout(receiptsSaveTimer);
+        receiptsSaveTimer = setTimeout(() => {
+          const keys = Object.keys(state.receipts).filter(k => k !== '__cap');
+          if (keys.length > 2500) for (const k of keys.slice(0, keys.length - 2000)) delete state.receipts[k];
+          safeStorage.set(RECEIPTS_KEY, JSON.stringify(state.receipts));
+        }, 500);
+      }
+      function receiptLevel(msgId, userId) { return state.receipts[msgId]?.[userId] || 0; }
+      function recordReceipt(msgId, userId, level) {
+        if (!msgId || !userId || !(level > 0)) return false;
+        const rec = state.receipts[msgId] || (state.receipts[msgId] = {});
+        if ((rec[userId] || 0) >= level) return false;
+        rec[userId] = level >= 2 ? 2 : 1;
+        scheduleReceiptsSave();
+        return true;
+      }
+
+      function ownMsgStatus(m, room) {
+        const me = state.identity.userId;
+        const others = (room.memberIds || []).filter(id => id !== me);
+        if (state.transport === 'offline' || others.length === 0) return 'sent';
+        const levels = others.map(id => receiptLevel(m.id, id));
+        const min = Math.min(...levels);
+        if (min >= 2) return 'seen';
+        if (min >= 1) return 'delivered';
+        if ((m.createdAt || 0) < RECEIPTS_EPOCH) return 'old'; // sent before receipts existed: don't guess
+        // Only call it "not delivered" when the other phone is known to send receipts.
+        if (!others.some(id => state.receipts.__cap?.[id])) return 'sent';
+        const since = Math.max(m.createdAt || 0, state.retryAt[m.id] || 0);
+        if (!levels.some(x => x > 0) && Date.now() - since > UNDELIVERED_AFTER_MS) return 'failed';
+        return 'sent';
+      }
+
+      function showsStatus(m) {
+        return Boolean(m && m.senderId === state.identity?.userId && !m.deleted && !m.decryptError);
+      }
+
+      function fillMsgFoot(foot, m, room) {
+        foot.textContent = '';
+        foot.dataset.st = '';
+        const meta = document.createElement('span');
+        meta.textContent = `${fmtTime(m.createdAt)} · ${m.verified ? 'Verified' : 'Unverified'}`;
+        foot.appendChild(meta);
+        if (!showsStatus(m)) return;
+        const st = ownMsgStatus(m, room);
+        foot.dataset.st = st;
+        if (st === 'old') return;
+        const el = document.createElement('span');
+        el.className = `msg-status st-${st}`;
+        el.textContent = STATUS_LABEL[st];
+        if (st === 'delivered') el.title = 'Delivered to their phone, not opened yet';
+        if (st === 'failed') {
+          el.title = 'It did not reach them. Tap to send again.';
+          el.onclick = (e) => { e.stopPropagation(); retryMessage(m.id, room.id); };
+        }
+        const sep = document.createElement('span');
+        sep.textContent = '·';
+        foot.append(sep, el);
+      }
+
+      function refreshMsgStatus(msgId) {
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room) return;
+        const foot = $('messagesList').querySelector(`.msg-foot[data-msg-id="${CSS.escape(msgId)}"]`);
+        const m = (state.messagesByRoom[room.id] || []).find(x => x.id === msgId);
+        if (foot && m) fillMsgFoot(foot, m, room);
+      }
+
+      function refreshAllOwnStatuses() {
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room || !state.identity) return;
+        const feet = $('messagesList').querySelectorAll('.msg-foot[data-own="1"]');
+        if (!feet.length) return;
+        const byId = new Map((state.messagesByRoom[room.id] || []).map(x => [x.id, x]));
+        for (const foot of feet) {
+          const m = byId.get(foot.dataset.msgId);
+          if (!m || !showsStatus(m)) continue;
+          if (foot.dataset.st !== ownMsgStatus(m, room)) fillMsgFoot(foot, m, room);
+        }
+      }
+
+      function viewingRoom(roomId) { return Boolean(roomId) && state.activeRoomId === roomId && !document.hidden; }
+
+      // Tell the senders of `msgs` that they arrived (level 1) or were opened (level 2).
+      function sendReceipts(roomId, msgs, level) {
+        if (!state.identity || state.transport === 'offline') return;
+        const me = state.identity.userId;
+        const eff = (level >= 2 && state.settings.sendReadReceipts === false) ? 1 : level;
+        const bySender = new Map();
+        for (const m of msgs) {
+          if (!m || m.senderId === me || m.deleted || receiptLevel(m.id, me) >= eff) continue;
+          if (!bySender.has(m.senderId)) bySender.set(m.senderId, []);
+          bySender.get(m.senderId).push(m.id);
+        }
+        for (const [senderId, ids] of bySender) {
+          for (let i = 0; i < ids.length; i += 100) {
+            const chunk = ids.slice(i, i + 100);
+            const ok = sendSignal({ type: 'message:receipt', roomId, targetUserId: senderId, userId: me, msgIds: chunk, level: eff });
+            if (ok) for (const id of chunk) recordReceipt(id, me, eff); // only once it was actually sent
+          }
+        }
+      }
+
+      function markRoomSeen(roomId) {
+        if (viewingRoom(roomId)) sendReceipts(roomId, state.rawMessages[roomId] || [], 2);
+      }
+
+      // Peers that have sent us a receipt, typing event or ack run a version that understands
+      // them. Only for those can a missing receipt mean "not delivered" (an old app never replies).
+      function markCapable(userId) {
+        const cap = state.receipts.__cap || (state.receipts.__cap = {});
+        if (cap[userId]) return;
+        cap[userId] = 1;
+        scheduleReceiptsSave();
+      }
+
+      // Tell `peerId` which of their messages this phone already received / opened.
+      function sendAcksTo(peerId, roomId) {
+        if (!peerId || state.transport !== 'mqtt') return;
+        const me = state.identity.userId;
+        const acks = {};
+        for (const m of (state.rawMessages[roomId] || []).slice(-300)) {
+          if (m.senderId !== peerId) continue;
+          const lv = receiptLevel(m.id, me);
+          if (lv) acks[m.id] = lv;
+        }
+        if (Object.keys(acks).length) sendSignal({ type: 'message:acks', roomId, targetUserId: peerId, acks });
+      }
+
+      function applyIncomingReceipt(d) {
+        const uid = d && (d.userId || d.fromUserId);
+        if (!uid || uid === state.identity.userId || !Array.isArray(d.msgIds)) return;
+        const room = state.rooms.find(r => r.id === d.roomId);
+        if (!room || !(room.memberIds || []).includes(uid)) return;
+        const level = d.level === 2 ? 2 : 1;
+        markCapable(uid);
+        for (const id of d.msgIds.slice(0, 200)) if (recordReceipt(id, uid, level)) refreshMsgStatus(id);
+      }
+
+      // The other phone tells us which of our messages it already confirmed (covers receipts
+      // that were sent while we were offline).
+      function applyIncomingAcks(d) {
+        if (!d || !d.fromUserId || !d.acks || typeof d.acks !== 'object') return;
+        markCapable(d.fromUserId);
+        for (const [id, lv] of Object.entries(d.acks).slice(0, 300)) {
+          if (recordReceipt(id, d.fromUserId, lv >= 2 ? 2 : 1)) refreshMsgStatus(id);
+        }
+      }
+
+      function retryMessage(msgId, roomId) {
+        const raw = (state.rawMessages[roomId] || []).find(x => x.id === msgId);
+        if (!raw || !raw.ciphertext) return showNotice('This message can no longer be resent.');
+        state.retryAt[msgId] = Date.now();
+        if (!sendSignal({ type: 'message:send', message: raw })) {
+          showNotice('Relay disconnected. Reconnecting...');
+          reconnectRelay(state.identity);
+          return;
+        }
+        refreshMsgStatus(msgId);
+        showNotice('Resending...');
+      }
+
+      // When a contact comes online, resend our recent messages they never confirmed.
+      function resendUnacked(peerId) {
+        if (state.transport !== 'mqtt' || !state.mqtt) return;
+        const now = Date.now();
+        let store = null, sent = 0;
+        for (const room of state.rooms) {
+          if (!(room.memberIds || []).includes(peerId)) continue;
+          if (!store) store = loadLocalStore();
+          for (const m of (state.rawMessages[room.id] || store.messages[room.id] || []).slice(-30)) {
+            if (sent >= 20) return;
+            if (m.senderId !== state.identity.userId || m.deleted || !m.ciphertext) continue;
+            if ((m.createdAt || 0) < RECEIPTS_EPOCH || now - m.createdAt > 86400000) continue;
+            if (receiptLevel(m.id, peerId) > 0 || now - (state.autoResentAt[m.id] || 0) < 60000) continue;
+            state.autoResentAt[m.id] = now;
+            sendSignal({ type: 'message:send', message: m });
+            sent++;
+          }
+        }
+      }
+
+      // ───────── typing indicator ─────────
+      function typingNames(roomId) {
+        const t = state.typing[roomId];
+        if (!t) return '';
+        const room = state.rooms.find(r => r.id === roomId);
+        if (!room) return '';
+        const now = Date.now();
+        const ids = Object.keys(t).filter(uid => t[uid] > now);
+        if (!ids.length) return '';
+        if (room.type !== 'group') return 'typing';
+        const names = ids.map(uid => (room.members || []).find(u => u.id === uid)?.displayName || state.meshUsers.get(uid)?.displayName || 'Someone');
+        if (names.length === 1) return `${names[0]} is typing`;
+        if (names.length === 2) return `${names[0]} and ${names[1]} are typing`;
+        return `${names.length} people are typing`;
+      }
+
+      function typingMarkup(label) {
+        return `<span class="typing-text">${escapeHtml(label)}<span class="typing-dots"><i></i><i></i><i></i></span></span>`;
+      }
+
+      function syncTypingBubble(roomId) {
+        const box = $('messagesList');
+        if (!box) return;
+        const old = $('typingBubble');
+        if (!typingNames(roomId)) { if (old) old.remove(); return; }
+        if (old) return;
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+        const w = document.createElement('div');
+        w.id = 'typingBubble';
+        w.className = 'msg-wrap other';
+        w.innerHTML = '<div class="msg-bubble typing-bubble"><span class="typing-dots"><i></i><i></i><i></i></span></div>';
+        box.appendChild(w);
+        if (nearBottom) box.scrollTop = box.scrollHeight;
+      }
+
+      function refreshTypingUI(roomId) {
+        const label = typingNames(roomId);
+        if (label) state.typingShown[roomId] = label; else delete state.typingShown[roomId];
+        renderRooms();
+        if (state.activeRoomId !== roomId) return;
+        const room = state.rooms.find(r => r.id === roomId);
+        if (!room) return;
+        updateThreadHeader(room);
+        syncTypingBubble(roomId);
+      }
+
+      function applyIncomingTyping(d) {
+        if (!d || !d.roomId || !d.userId || d.userId === state.identity.userId) return;
+        const room = state.rooms.find(r => r.id === d.roomId);
+        if (!room || !(room.memberIds || []).includes(d.userId)) return;
+        markCapable(d.userId);
+        if (!state.typing[d.roomId]) state.typing[d.roomId] = {};
+        if (d.typing) state.typing[d.roomId][d.userId] = Date.now() + TYPING_TTL_MS;
+        else delete state.typing[d.roomId][d.userId];
+        if (typingNames(d.roomId) !== (state.typingShown[d.roomId] || '')) refreshTypingUI(d.roomId);
+      }
+
+      function clearTypingFor(roomId, userId) {
+        if (!state.typing[roomId] || !state.typing[roomId][userId]) return;
+        delete state.typing[roomId][userId];
+        if (typingNames(roomId) !== (state.typingShown[roomId] || '')) refreshTypingUI(roomId);
+      }
+
+      // Typing that has not been refreshed for a few seconds expires on its own.
+      function sweepTyping() {
+        for (const roomId of Object.keys(state.typingShown)) {
+          if (typingNames(roomId) !== state.typingShown[roomId]) refreshTypingUI(roomId);
+        }
+      }
+
+      function stopTyping() {
+        clearTimeout(state.typingTimer);
+        state.typingTimer = null;
+        if (!state.typingActive) return;
+        const roomId = state.typingRoomId;
+        state.typingActive = false;
+        state.typingRoomId = null;
+        state.typingSentAt = 0;
+        if (roomId) sendSignal({ type: 'typing:update', roomId, typing: false });
+      }
+
+      function noteTyping() {
+        if (!state.settings.shareTyping || state.transport === 'offline') return;
+        const roomId = state.activeRoomId;
+        if (!roomId) return;
+        if (!$('msgInput').value.trim()) { stopTyping(); return; }
+        const now = Date.now();
+        if (state.typingActive && state.typingRoomId !== roomId) stopTyping();
+        if (!state.typingActive || now - state.typingSentAt > TYPING_REFRESH_MS) {
+          state.typingActive = true;
+          state.typingRoomId = roomId;
+          state.typingSentAt = now;
+          sendSignal({ type: 'typing:update', roomId, typing: true });
+        }
+        clearTimeout(state.typingTimer);
+        state.typingTimer = setTimeout(stopTyping, TYPING_IDLE_MS);
+      }
+
+      setInterval(sweepTyping, 1000);
+      setInterval(refreshAllOwnStatuses, 4000);
 
       function sendSignal(payload) {
         if (state.transport === 'http') {
@@ -3825,6 +4191,7 @@
         }
         if (state.transport === 'mqtt' && state.mqtt?.ws?.readyState === WebSocket.OPEN) {
           if (payload.type === 'message:send' && payload.message) {
+            // A resend of a message we already hold must not be re-ingested.
             const m = payload.message;
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${m.roomId}/msg`, { type: 'message:new', message: m }, false);
             ingestIncomingMessage(m, true);
@@ -3832,6 +4199,12 @@
           }
           if (payload.type === 'message:react' || payload.type === 'message:delete') {
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/msg`, payload, false);
+            return true;
+          }
+          if (payload.type === 'typing:update') {
+            state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/sig`, {
+              type: 'typing:update', roomId: payload.roomId, userId: state.identity.userId, typing: Boolean(payload.typing)
+            }, false);
             return true;
           }
           if (payload.type === 'room:key_request') {
@@ -3948,6 +4321,7 @@
               deletedEveryoneIds
             }, false);
           }
+          sendAcksTo(d.fromUserId, d.roomId);
         } else if (d.type === 'room:sync_res' && Array.isArray(d.messages)) {
           if (d.roomId && d.reactions) mergeRoomReactions(d.roomId, d.reactions);
           if (d.roomId && Array.isArray(d.deletedEveryoneIds)) {
@@ -3957,7 +4331,16 @@
           }
           for (const m of d.messages) await ingestIncomingMessage(m, true);
         } else if (d.type === 'message:new' && d.message) {
+          const had = state.seenMsgIds.has(d.message.id);
           await ingestIncomingMessage(d.message, false);
+          // A re-sent message we already have: confirm again, the first receipt may have been lost.
+          if (had) sendReceipts(d.message.roomId, [d.message], viewingRoom(d.message.roomId) ? 2 : 1);
+        } else if (d.type === 'message:receipt') {
+          applyIncomingReceipt(d);
+        } else if (d.type === 'message:acks') {
+          applyIncomingAcks(d);
+        } else if (d.type === 'typing:update') {
+          applyIncomingTyping(d);
         } else if (d.type === 'message:react') {
           applyIncomingReaction(d);
         } else if (d.type === 'message:delete') {
@@ -3983,36 +4366,96 @@
           renderRooms();
         } else if (d.type === 'call:participant_joined' && state.activeCall?.roomId === d.roomId) {
           if (d.userId === state.identity.userId) return;
+          // Someone (re)joining is a brand-new session, so start from a fresh connection.
+          // Adding our tracks makes the browser fire "negotiationneeded", which sends the offer.
           const pc = createPC(d.userId, d.roomId);
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          sendSignal({ type: 'call:offer', roomId: d.roomId, targetUserId: d.userId, sdp: pc.localDescription });
+          if (!pc.getSenders().length) pc.addTransceiver('audio', { direction: 'recvonly' });
+          announceCamState(d.userId);
         } else if (d.type === 'call:participant_left') {
-          state.peerConns.get(d.userId)?.close();
-          state.peerConns.delete(d.userId);
-          state.remoteStreams.delete(d.userId);
-          renderCallGrid();
+          closePeer(d.userId);
         } else if (d.type === 'call:offer' && state.activeCall?.roomId === d.roomId) {
-          const pc = createPC(d.fromUserId, d.roomId);
-          await pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
-          for (const c of (state.pendingIce.get(d.fromUserId) || [])) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-          state.pendingIce.delete(d.fromUserId);
-          const ans = await pc.createAnswer();
-          await pc.setLocalDescription(ans);
-          sendSignal({ type: 'call:answer', roomId: d.roomId, targetUserId: d.fromUserId, sdp: pc.localDescription });
-        } else if (d.type === 'call:answer') {
-          const pc = state.peerConns.get(d.fromUserId);
-          if (pc) {
-            await pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
-            for (const c of (state.pendingIce.get(d.fromUserId) || [])) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-            state.pendingIce.delete(d.fromUserId);
-          }
+          await handleCallOffer(d);
+        } else if (d.type === 'call:answer' && state.activeCall?.roomId === d.roomId) {
+          await handleCallAnswer(d);
         } else if (d.type === 'call:ice') {
-          const pc = state.peerConns.get(d.fromUserId);
-          if (pc && pc.remoteDescription) await pc.addIceCandidate(new RTCIceCandidate(d.candidate)).catch(() => {});
-          else { const q = state.pendingIce.get(d.fromUserId) || []; q.push(d.candidate); state.pendingIce.set(d.fromUserId, q); }
+          await handleCallIce(d);
+        } else if (d.type === 'call:media' && d.fromUserId) {
+          state.remoteCam.set(d.fromUserId, Boolean(d.video));
+          renderCallGrid();
         }
       }
+
+      // ───────── call signaling (offer / answer / ICE with glare handling) ─────────
+      function closePeer(peerId) {
+        const pc = state.peerConns.get(peerId);
+        if (pc) {
+          pc.onicecandidate = pc.ontrack = pc.onnegotiationneeded = pc.onconnectionstatechange = pc.oniceconnectionstatechange = null;
+          clearTimeout(pc._retryT);
+          try { pc.close(); } catch {}
+        }
+        state.peerConns.delete(peerId);
+        state.remoteStreams.delete(peerId);
+        state.pendingIce.delete(peerId);
+        state.remoteCam.delete(peerId);
+        const a = state.callAudio.get(peerId);
+        if (a) { try { a.pause(); } catch {} a.srcObject = null; a.remove(); state.callAudio.delete(peerId); }
+        renderCallGrid();
+        updateCallStatus();
+      }
+
+      async function flushPendingIce(peerId, pc) {
+        const q = state.pendingIce.get(peerId) || [];
+        state.pendingIce.delete(peerId);
+        for (const c of q) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {} }
+      }
+
+      async function handleCallOffer(d) {
+        const peerId = d.fromUserId;
+        if (!peerId || !d.sdp) return;
+        let pc = state.peerConns.get(peerId);
+        if (!pc || pc.signalingState === 'closed') pc = createPC(peerId, d.roomId);
+        // Both sides offered at once ("glare"): the polite side backs down, the other ignores it.
+        const collision = pc._making || pc.signalingState !== 'stable';
+        if (collision && !pc._polite) return;
+        try {
+          if (collision && pc.signalingState === 'have-local-offer') await pc.setLocalDescription({ type: 'rollback' });
+          await pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
+          await flushPendingIce(peerId, pc);
+          await pc.setLocalDescription(await pc.createAnswer());
+          sendSignal({ type: 'call:answer', roomId: d.roomId, targetUserId: peerId, sdp: pc.localDescription });
+        } catch (err) { console.warn('call offer failed', err); }
+        announceCamState(peerId);
+      }
+
+      async function handleCallAnswer(d) {
+        const pc = state.peerConns.get(d.fromUserId);
+        if (!pc || !d.sdp || pc.signalingState !== 'have-local-offer') return;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(d.sdp));
+          await flushPendingIce(d.fromUserId, pc);
+        } catch (err) { console.warn('call answer failed', err); }
+      }
+
+      async function handleCallIce(d) {
+        const peerId = d.fromUserId;
+        if (!peerId || !d.candidate) return;
+        const pc = state.peerConns.get(peerId);
+        if (pc && pc.remoteDescription) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(d.candidate)); } catch {}
+        } else {
+          const q = state.pendingIce.get(peerId) || [];
+          if (q.length < 200) q.push(d.candidate);
+          state.pendingIce.set(peerId, q);
+        }
+      }
+
+      // Tell a peer whether our camera is on, so their tile shows our video or an avatar.
+      function announceCamState(peerId) {
+        if (!state.activeCall) return;
+        const on = Boolean(state.localStream?.getVideoTracks().some(t => t.enabled && t.readyState === 'live'));
+        sendSignal({ type: 'call:media', roomId: state.activeCall.roomId, targetUserId: peerId, video: on });
+      }
+      function announceCamStateToAll() { for (const id of state.peerConns.keys()) announceCamState(id); }
 
       async function selectRoom(roomId, opts = {}) {
         if (!opts.skipHistory && !nav.applyingPop) {
@@ -4081,6 +4524,7 @@
           sendTargetedPresence(dmOther.id, true, true);
         }
         renderMessages();
+        markRoomSeen(roomId);
       }
 
       const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -4547,11 +4991,14 @@
 
           const foot = document.createElement('div');
           foot.className = 'msg-foot mono';
-          foot.textContent = `${fmtTime(m.createdAt)} · ${m.verified ? 'Verified' : 'Unverified'}`;
+          foot.dataset.msgId = m.id;
+          if (m.senderId === state.identity.userId) foot.dataset.own = '1';
+          fillMsgFoot(foot, m, room);
           wrap.appendChild(foot);
           box.appendChild(wrap);
         }
         box.scrollTop = preserveScroll ? prevScroll : box.scrollHeight;
+        syncTypingBubble(room.id);
       }
 
       function buildVoicePlayer(url, durationMs) {
@@ -4753,6 +5200,7 @@
             return;
           }
           inp.value = '';
+          stopTyping();
           clearReplyTarget();
           resizeMsgInput();
           inp.focus({ preventScroll: true });
@@ -4846,27 +5294,27 @@
         for (const [uid, stream] of state.remoteStreams.entries()) {
           const room = state.rooms.find(r => r.id === state.activeCall?.roomId);
           const u = (room?.members || []).find(m => m.id === uid) || state.meshUsers.get(uid);
-          grid.appendChild(makeVideoTile(stream, u ? u.displayName : 'Participant', false));
+          const camOn = state.remoteCam.has(uid) ? state.remoteCam.get(uid) : true;
+          grid.appendChild(makeVideoTile(stream, u ? u.displayName : 'Participant', false, camOn));
         }
-        grid.appendChild(makeVideoTile(state.localStream, state.remoteStreams.size ? 'You' : 'Waiting for others...', true));
+        grid.appendChild(makeVideoTile(state.localStream, state.remoteStreams.size ? 'You' : 'Waiting for others...', true, state.videoEnabled));
       }
 
-      function makeVideoTile(stream, label, muted) {
+      // Sound never goes through these tiles: each remote voice plays through its own hidden
+      // <audio> element (attachRemoteAudio) that survives re-renders. Tiles only show pictures.
+      function makeVideoTile(stream, label, isLocal, camOn) {
         const tile = document.createElement('div');
         tile.className = 'video-tile';
-        const hasVid = stream && stream.getVideoTracks().some(t => t.enabled);
-        if (hasVid) {
+        const live = stream ? stream.getVideoTracks().filter(t => t.readyState === 'live') : [];
+        if (live.length && camOn) {
           const vid = document.createElement('video');
-          vid.autoplay = true; vid.playsInline = true; vid.muted = muted;
-          if (muted) vid.className = 'mirrored';
+          vid.autoplay = true; vid.playsInline = true; vid.muted = true;
+          vid.setAttribute('playsinline', '');
+          if (isLocal) vid.className = 'mirrored';
           vid.srcObject = stream;
           tile.appendChild(vid);
+          const p = vid.play(); if (p && p.catch) p.catch(() => {});
         } else {
-          if (stream && !muted) {
-            const aud = document.createElement('audio');
-            aud.autoplay = true; aud.srcObject = stream;
-            tile.appendChild(aud);
-          }
           const av = document.createElement('div');
           av.style.cssText = 'width:68px;height:68px;border-radius:50%;background:#27272A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px';
           av.textContent = initialsOf(label);
@@ -4879,23 +5327,106 @@
         return tile;
       }
 
+      function attachRemoteAudio(peerId, stream) {
+        if (!stream.getAudioTracks().length) return;
+        let a = state.callAudio.get(peerId);
+        if (!a) {
+          a = document.createElement('audio');
+          a.autoplay = true;
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          state.callAudio.set(peerId, a);
+        }
+        if (a.srcObject !== stream) a.srcObject = stream;
+        a.muted = false; a.volume = 1;
+        const p = a.play();
+        if (p && p.catch) p.catch(() => { state.audioBlocked = true; updateCallStatus(); });
+        if (p && p.then) p.then(() => { if (state.audioBlocked) { state.audioBlocked = false; updateCallStatus(); } }).catch(() => {});
+      }
+
+      // If the system blocked autoplay, any tap on the call screen starts the sound.
+      function resumeCallAudio() {
+        for (const a of state.callAudio.values()) { const p = a.play(); if (p && p.catch) p.catch(() => {}); }
+        if (state.audioBlocked) { state.audioBlocked = false; updateCallStatus(); }
+      }
+
+      function updateCallStatus() {
+        const el = $('callStatus');
+        if (!el) return;
+        if (!state.activeCall) { el.textContent = ''; return; }
+        const pcs = [...state.peerConns.values()];
+        const hasTurn = Boolean(loadTurnConfig().urls);
+        let text = 'Waiting for others to join…', bad = false;
+        if (pcs.length) {
+          const sts = pcs.map(p => p.connectionState);
+          const waited = Date.now() - Math.min(...pcs.map(p => p._createdAt || Date.now()));
+          if (sts.some(s => s === 'connected')) {
+            text = state.audioBlocked ? 'Connected · tap the screen to turn on sound' : 'Connected';
+          } else if (sts.every(s => s === 'failed') || waited > 20000) {
+            bad = true;
+            text = hasTurn
+              ? 'Could not connect. Check the call relay details in Settings > Privacy.'
+              : 'Could not connect directly. These networks need a call relay: add one in Settings > Privacy > Call relay.';
+          } else if (sts.some(s => s === 'disconnected')) {
+            text = 'Connection lost. Reconnecting…';
+          } else {
+            text = 'Connecting…';
+          }
+        }
+        el.textContent = text;
+        el.style.color = bad ? '#F87171' : '#A1A1AA';
+      }
+
+      function onPeerState(peerId, pc) {
+        const st = pc.connectionState;
+        if (st === 'connected') { pc._restarts = 0; clearTimeout(pc._retryT); pc._retryT = null; }
+        if ((st === 'disconnected' || st === 'failed') && !pc._retryT && state.peerConns.get(peerId) === pc) {
+          pc._retryT = setTimeout(() => {
+            pc._retryT = null;
+            if (state.peerConns.get(peerId) !== pc || pc.connectionState === 'connected') return;
+            // Only one side restarts, so the two phones do not fight over it.
+            if (!pc._polite && pc._restarts < 3 && pc.restartIce) { pc._restarts++; try { pc.restartIce(); } catch {} }
+          }, st === 'failed' ? 500 : 4000);
+        }
+        updateCallStatus();
+      }
+
       function createPC(peerId, roomId) {
-        if (state.peerConns.has(peerId)) state.peerConns.get(peerId).close();
-        const pc = new RTCPeerConnection(ICE_SERVERS);
+        const old = state.peerConns.get(peerId);
+        if (old) {
+          old.onicecandidate = old.ontrack = old.onnegotiationneeded = old.onconnectionstatechange = old.oniceconnectionstatechange = null;
+          clearTimeout(old._retryT);
+          try { old.close(); } catch {}
+        }
+        const pc = new RTCPeerConnection(getIceConfig());
+        pc._making = false;
+        pc._restarts = 0;
+        pc._createdAt = Date.now();
+        pc._polite = String(state.identity.userId) > String(peerId);
         state.peerConns.set(peerId, pc);
         if (state.localStream) state.localStream.getTracks().forEach(t => pc.addTrack(t, state.localStream));
         pc.onicecandidate = e => {
           if (e.candidate) sendSignal({ type: 'call:ice', roomId, targetUserId: peerId, candidate: e.candidate.toJSON() });
         };
+        pc.onnegotiationneeded = async () => {
+          if (state.peerConns.get(peerId) !== pc) return;
+          try {
+            pc._making = true;
+            await pc.setLocalDescription(await pc.createOffer());
+            sendSignal({ type: 'call:offer', roomId, targetUserId: peerId, sdp: pc.localDescription });
+          } catch (err) { console.warn('call offer failed', err); }
+          finally { pc._making = false; }
+        };
         pc.ontrack = e => {
-          state.remoteStreams.set(peerId, e.streams[0] || new MediaStream([e.track]));
+          let stream = e.streams[0] || state.remoteStreams.get(peerId);
+          if (!stream) stream = new MediaStream();
+          if (!e.streams[0] && !stream.getTracks().includes(e.track)) stream.addTrack(e.track);
+          state.remoteStreams.set(peerId, stream);
+          attachRemoteAudio(peerId, stream);
           renderCallGrid();
         };
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-            state.peerConns.delete(peerId); state.remoteStreams.delete(peerId); renderCallGrid();
-          }
-        };
+        pc.onconnectionstatechange = () => onPeerState(peerId, pc);
+        updateCallStatus();
         return pc;
       }
 
@@ -4903,8 +5434,20 @@
         if (state.transport === 'offline') return showNotice('Calls require an active internet connection.');
         if (!navigator.mediaDevices?.getUserMedia) return showNotice('Media devices require HTTPS or localhost.');
         try {
-          state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' })
-            .catch(() => navigator.mediaDevices.getUserMedia({ audio: true, video: false }));
+          const audioC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+          let cameraFailed = false;
+          if (mode === 'video') {
+            try {
+              state.localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: { facingMode: 'user' } });
+            } catch {
+              cameraFailed = true;
+              state.localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
+            }
+          } else {
+            state.localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
+          }
+          if (cameraFailed) showNotice('Camera is not available. Check the Camera permission for this app. Joined with audio only.');
+          state.audioBlocked = false;
           state.audioEnabled = true;
           state.videoEnabled = state.localStream.getVideoTracks().length > 0;
           $('toggleMicBtn').querySelector('.lbl').textContent = 'Mute';
@@ -4917,20 +5460,26 @@
           clearInterval(state.callTimerInt);
           state.callTimerInt = setInterval(() => {
             $('callTimer').textContent = 'DTLS-SRTP · ' + fmtSec((Date.now() - state.activeCall.startedAt) / 1000);
+            updateCallStatus();
           }, 1000);
           renderCallGrid();
+          updateCallStatus();
           sendSignal({ type: isJoin ? 'call:join' : 'call:start', roomId, mode });
         } catch (err) { showNotice(err.message || 'Could not access microphone/camera'); }
       }
 
       function endCallCleanup() {
-        for (const pc of state.peerConns.values()) pc.close();
-        state.peerConns.clear(); state.remoteStreams.clear(); state.pendingIce.clear();
+        for (const id of [...state.peerConns.keys()]) closePeer(id);
+        state.peerConns.clear(); state.remoteStreams.clear(); state.pendingIce.clear(); state.remoteCam.clear();
+        for (const a of state.callAudio.values()) { try { a.pause(); } catch {} a.srcObject = null; a.remove(); }
+        state.callAudio.clear();
         if (state.localStream) state.localStream.getTracks().forEach(t => t.stop());
-        state.localStream = null; state.activeCall = null;
+        state.localStream = null; state.activeCall = null; state.audioBlocked = false;
         clearInterval(state.callTimerInt);
+        updateCallStatus();
         $('callStage').classList.add('hidden');
       }
+      $('callStage').addEventListener('click', resumeCallAudio);
 
       $('audioCallBtn').onclick = () => state.activeRoomId && beginCall(state.activeRoomId, 'audio', false);
       $('videoCallBtn').onclick = () => state.activeRoomId && beginCall(state.activeRoomId, 'video', false);
@@ -4954,11 +5503,27 @@
         state.localStream.getAudioTracks().forEach(t => { t.enabled = state.audioEnabled; });
         $('toggleMicBtn').querySelector('.lbl').textContent = state.audioEnabled ? 'Mute' : 'Unmute';
       };
-      $('toggleCamBtn').onclick = () => {
+      $('toggleCamBtn').onclick = async () => {
         if (!state.localStream) return;
-        state.videoEnabled = !state.videoEnabled;
-        state.localStream.getVideoTracks().forEach(t => { t.enabled = state.videoEnabled; });
+        let vt = state.localStream.getVideoTracks().find(t => t.readyState === 'live');
+        if (!vt) {
+          // Audio call (or the camera failed at the start): turn the camera on now and add it to
+          // every connection. Adding a track makes the browser renegotiate on its own.
+          try {
+            const cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+            vt = cam.getVideoTracks()[0];
+            state.localStream.addTrack(vt);
+            for (const pc of state.peerConns.values()) pc.addTrack(vt, state.localStream);
+            state.videoEnabled = true;
+          } catch (err) {
+            return showNotice('Could not turn on the camera. Check the Camera permission for this app.');
+          }
+        } else {
+          state.videoEnabled = !state.videoEnabled;
+          vt.enabled = state.videoEnabled;
+        }
         $('toggleCamBtn').querySelector('.lbl').textContent = state.videoEnabled ? 'Camera' : 'Cam off';
+        announceCamStateToAll();
         renderCallGrid();
       };
 
@@ -5716,6 +6281,40 @@
         });
       }
 
+      // Voice/video calls go phone-to-phone. On mobile data or strict networks that only works
+      // through a TURN relay, which needs credentials (a free account is enough).
+      function buildCallRelayGroup() {
+        const g = document.createElement('div');
+        g.className = 'setting-group';
+        g.style.cssText = 'border-top:1px solid var(--border);padding-top:12px';
+        g.innerHTML = '<div class="setting-label">Call relay (TURN) for voice & video calls</div>';
+        const hint = document.createElement('div');
+        hint.style.cssText = 'font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:8px';
+        hint.textContent = 'If calls connect but nobody can hear or see each other, the phones cannot reach each other directly. A TURN relay fixes that. Create a free account at metered.ca (20 GB/month free), copy a TURN URL, username and password from its dashboard, and enter them here on both phones. Leave empty to use direct connections only.';
+        g.appendChild(hint);
+        const cur = loadTurnConfig();
+        const mk = (ph, val, type = 'text') => {
+          const i = document.createElement('input');
+          i.type = type; i.placeholder = ph; i.value = val || '';
+          i.autocomplete = 'off'; i.autocapitalize = 'off'; i.spellcheck = false;
+          i.style.cssText = 'width:100%;margin-bottom:8px';
+          return i;
+        };
+        const urlI = mk('turn:global.relay.metered.ca:443?transport=tcp', cur.urls);
+        const userI = mk('Username', cur.username);
+        const passI = mk('Password / credential', cur.credential, 'password');
+        const save = document.createElement('button');
+        save.type = 'button'; save.className = 'btn-outline'; save.textContent = 'Save relay';
+        save.onclick = () => {
+          const urls = urlI.value.trim();
+          if (urls && !/^turns?:/i.test(urls.split(/[\s,]+/)[0])) return showNotice('The URL must start with turn: or turns:');
+          saveTurnConfig({ urls, username: userI.value.trim(), credential: passI.value.trim() });
+          showNotice(urls ? 'Call relay saved. It is used on the next call.' : 'Call relay removed.');
+        };
+        g.append(urlI, userI, passI, save);
+        return g;
+      }
+
       function openSettingsModal(initialTab = 'appearance') {
         let activeTab = initialTab;
         openModal('App settings', 'Customize appearance, chats, alerts, and privacy', (body) => {
@@ -6003,7 +6602,21 @@
                 exGroup.appendChild(list);
               }
 
-              panel.append(pGroup, exGroup);
+              // Receipts and typing
+              pGroup.appendChild(makeSwitchRow(
+                'Read receipts',
+                'Let people see when you have opened their messages (they still see Delivered when it reaches your phone)',
+                s.sendReadReceipts !== false,
+                (val) => saveSettings({ ...state.settings, sendReadReceipts: val })
+              ));
+              pGroup.appendChild(makeSwitchRow(
+                'Typing indicator',
+                'Show contacts when you are typing a message',
+                s.shareTyping !== false,
+                (val) => { if (!val) stopTyping(); saveSettings({ ...state.settings, shareTyping: val }); }
+              ));
+
+              panel.append(pGroup, exGroup, buildCallRelayGroup());
             }
           };
 
@@ -7270,6 +7883,8 @@
         if (state.identity) broadcastPresence(false, false);
       });
       document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopTyping();
+        else if (state.identity) markRoomSeen(state.activeRoomId);
         if (!document.hidden && state.identity) {
           if (state.transport === 'mqtt' && (!state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN)) {
             connectBuiltinWssRelay(state.identity).catch(() => updateConnectionBanner());
@@ -7516,7 +8131,8 @@
         window.visualViewport.addEventListener('scroll', syncViewportMetrics);
       }
 
-      $('msgInput').oninput = resizeMsgInput;
+      $('msgInput').oninput = () => { resizeMsgInput(); noteTyping(); };
+      $('msgInput').onblur = () => stopTyping();
       $('msgInput').onfocus = () => {
         setTimeout(() => {
           syncViewportMetrics();
