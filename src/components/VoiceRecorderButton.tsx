@@ -1,7 +1,7 @@
 import { Lock, Mic, Send, Trash2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
-import type { VoiceInput } from '../lib/matrixClient';
+import type { VoiceInput } from '../lib/chatStore';
 
 const fmt = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VoiceInput } from '../lib/matrixClient';
+import type { VoiceInput } from '../lib/chatStore';
 
 const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'];
 export const pickMimeType = (): string => {

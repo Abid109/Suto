@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Loader2, MessageSquare, Settings, Users } from 'lucide-react';
-import type { Room } from 'matrix-js-sdk';
 import type { Session } from '@supabase/supabase-js';
-import { config, missingConfig } from './lib/config';
-import { ensureProfile, fetchMatrixCredentials, provisionMatrixUser, supabase, type Profile } from './lib/supabase';
-import { createEncryptedRoom, findDirectRoom, getClient, loginWithCredentials, resumeSession, stopMatrix } from './lib/matrixClient';
-import { useRooms } from './hooks/useMatrixRooms';
-import { useMatrixCall } from './hooks/useMatrixCall';
+import { missingConfig } from './lib/config';
+import { generateIdentity, restoreBackup, samePublicKey, type Identity } from './lib/crypto';
+import { eraseIdentity, loadIdentity, saveIdentity } from './lib/identity';
+import { chat } from './lib/chatStore';
+import { ensureProfile, getKeyBackup, getProfile, publishPublicKey, supabase, type Profile } from './lib/supabase';
+import { useCall } from './hooks/useCall';
 import AuthScreen from './screens/AuthScreen';
 import ChatsTab from './screens/ChatsTab';
 import ContactsTab from './screens/ContactsTab';
 import SettingsTab from './screens/SettingsTab';
 import ChatRoom from './screens/ChatRoom';
+import KeySetupScreen from './screens/KeySetupScreen';
 import CallOverlay from './components/CallOverlay';
 
 type Tab = 'chats' | 'contacts' | 'settings';
-type Boot = { phase: 'loading' } | { phase: 'signedout' } | { phase: 'error'; message: string } | { phase: 'ready'; profile: Profile };
+type Boot =
+  | { phase: 'loading' }
+  | { phase: 'signedout' }
+  | { phase: 'error'; message: string }
+  | { phase: 'keysetup'; profile: Profile; reason: 'new-device' | 'mismatch'; hasBackup: boolean }
+  | { phase: 'ready'; profile: Profile; identity: Identity };
 
 function ConfigMissing({ keys }: { keys: string[] }) {
   return (
@@ -30,54 +36,70 @@ export default function App() {
   const missing = missingConfig();
   const [boot, setBoot] = useState<Boot>({ phase: 'loading' });
   const [tab, setTab] = useState<Tab>('chats');
-  const [openRoomId, setOpenRoomId] = useState<string | null>(null);
-  const ready = boot.phase === 'ready';
-  const rooms = useRooms(ready);
-  const call = useMatrixCall(ready);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const snap = useSyncExternalStore(chat.subscribe, chat.getSnapshot);
+  const userId = boot.phase === 'ready' ? boot.profile.id : null;
+  const call = useCall(userId);
 
-  const startMatrix = useCallback(async (session: Session) => {
-    try {
-      const profile = await ensureProfile(session.user.id, (session.user.user_metadata?.username as string) || session.user.email?.split('@')[0] || 'user');
-      let client = await resumeSession();
-      if (!client) {
-        await provisionMatrixUser();
-        const creds = await fetchMatrixCredentials();
-        client = await loginWithCredentials(creds);
-      }
-      const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
-      setBoot({ phase: 'ready', profile: (data as Profile) ?? profile });
-    } catch (e) {
-      setBoot({ phase: 'error', message: (e as Error).message || 'Could not connect' });
-    }
+  const finishReady = useCallback(async (profile: Profile, identity: Identity) => {
+    await chat.start(profile, identity);
+    setBoot({ phase: 'ready', profile, identity });
   }, []);
+
+  const startSession = useCallback(async (session: Session) => {
+    try {
+      const uid = session.user.id;
+      let profile = await ensureProfile(uid, (session.user.user_metadata?.username as string) || session.user.email?.split('@')[0] || 'user');
+      const local = await loadIdentity(uid);
+
+      if (local && samePublicKey(local.publicKey, profile.public_key)) return await finishReady(profile, local);
+
+      if (local && !profile.public_key) { // keys exist here but were never published
+        await publishPublicKey(uid, local.publicKey);
+        profile = (await getProfile(uid)) ?? profile;
+        return await finishReady(profile, local);
+      }
+      if (!local && !profile.public_key) { // brand-new account
+        const fresh = await generateIdentity();
+        await saveIdentity(uid, fresh);
+        await publishPublicKey(uid, fresh.publicKey);
+        profile = (await getProfile(uid)) ?? profile;
+        return await finishReady(profile, fresh);
+      }
+      // Keys exist on the server but this device doesn't match them.
+      const hasBackup = !!(await getKeyBackup(uid));
+      setBoot({ phase: 'keysetup', profile, reason: local ? 'mismatch' : 'new-device', hasBackup });
+    } catch (e) {
+      setBoot({ phase: 'error', message: (e as Error).message || 'Could not start' });
+    }
+  }, [finishReady]);
 
   useEffect(() => {
     if (missing.length) return;
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) startMatrix(data.session); else setBoot({ phase: 'signedout' });
-    });
+    supabase.auth.getSession().then(({ data }) => { if (data.session) void startSession(data.session); else setBoot({ phase: 'signedout' }); });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session) { setBoot((b) => (b.phase === 'ready' ? b : { phase: 'loading' })); startMatrix(session); }
-      if (event === 'SIGNED_OUT') { stopMatrix({ logout: true }); setBoot({ phase: 'signedout' }); setOpenRoomId(null); }
+      if (event === 'SIGNED_IN' && session) setBoot((b) => (b.phase === 'ready' ? b : { phase: 'loading' }));
+      if (event === 'SIGNED_IN' && session) void startSession(session);
+      if (event === 'SIGNED_OUT') { void chat.stop(); setBoot({ phase: 'signedout' }); setOpenId(null); }
     });
     return () => sub.subscription.unsubscribe();
-  }, [missing.length, startMatrix]);
+  }, [missing.length, startSession]);
 
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); } }, [toast]);
 
+  const signOut = async (erase: boolean) => {
+    if (erase && boot.phase === 'ready') await eraseIdentity(boot.profile.id);
+    await supabase.auth.signOut();
+  };
+
   const openChatWith = async (p: Profile) => {
-    if (!p.matrix_user_id) return setToast('That user has not finished setting up yet.');
-    try {
-      const existing = findDirectRoom(p.matrix_user_id);
-      const id = existing?.roomId ?? await createEncryptedRoom({ invite: [p.matrix_user_id], direct: true });
-      setTab('chats'); setOpenRoomId(id);
-    } catch (e) { setToast((e as Error).message); }
+    try { setOpenId(await chat.openConversation(p.id)); setTab('chats'); } catch (e) { setToast((e as Error).message); }
   };
 
   const startCall = async (type: 'voice' | 'video') => {
-    if (!openRoomId) return;
-    try { await call.startCall(openRoomId, type); } catch (e) { setToast((e as Error).message); }
+    if (!openId) return;
+    try { await call.startCall(openId, type); } catch (e) { setToast((e as Error).message); }
   };
 
   if (missing.length) return <ConfigMissing keys={missing} />;
@@ -87,13 +109,36 @@ export default function App() {
     return (
       <div className="h-full flex flex-col items-center justify-center px-8 text-center gap-4">
         <p className="text-red-400 text-sm">{boot.message}</p>
-        <button className="btn btn-primary" onClick={() => { setBoot({ phase: 'loading' }); supabase.auth.getSession().then(({ data }) => data.session ? startMatrix(data.session) : setBoot({ phase: 'signedout' })); }}>Try again</button>
+        <button className="btn btn-primary" onClick={() => { setBoot({ phase: 'loading' }); supabase.auth.getSession().then(({ data }) => (data.session ? startSession(data.session) : setBoot({ phase: 'signedout' }))); }}>Try again</button>
         <button className="btn btn-ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
       </div>
     );
   }
+  if (boot.phase === 'keysetup') {
+    const { profile } = boot;
+    return (
+      <KeySetupScreen
+        hasBackup={boot.hasBackup} reason={boot.reason} onSignOut={() => supabase.auth.signOut()}
+        onRestore={async (pass) => {
+          const backup = await getKeyBackup(profile.id);
+          if (!backup) throw new Error('No backup found');
+          const id = await restoreBackup(backup, pass);
+          if (!samePublicKey(id.publicKey, profile.public_key)) throw new Error('That backup is older than your current keys. Reset keys instead.');
+          await saveIdentity(profile.id, id);
+          await finishReady(profile, id);
+        }}
+        onReset={async () => {
+          const fresh = await generateIdentity();
+          await saveIdentity(profile.id, fresh);
+          await publishPublicKey(profile.id, fresh.publicKey);
+          await finishReady({ ...profile, public_key: fresh.publicKey }, fresh);
+        }}
+      />
+    );
+  }
 
-  const openRoom: Room | null = openRoomId ? getClient()?.getRoom(openRoomId) ?? null : null;
+  const { profile, identity } = boot;
+  const unreadTotal = snap.conversations.reduce((n, c) => n + chat.unreadCount(c.id), 0);
   const tabs: { id: Tab; label: string; icon: typeof Users }[] = [
     { id: 'chats', label: 'Chats', icon: MessageSquare },
     { id: 'contacts', label: 'Contacts', icon: Users },
@@ -102,20 +147,21 @@ export default function App() {
 
   return (
     <div className="h-full relative flex flex-col px-safe">
-      {openRoom ? (
-        <ChatRoom room={openRoom} onBack={() => setOpenRoomId(null)} onCall={startCall} />
+      {openId ? (
+        <ChatRoom conversationId={openId} snap={snap} me={profile.id} identity={identity} onBack={() => setOpenId(null)} onCall={startCall} />
       ) : (
         <>
           <header className="pt-safe bg-ink-900 border-b border-ink-700"><h1 className="h-14 flex items-center px-4 text-lg font-bold capitalize">{tab}</h1></header>
           <main className="flex-1 scroll-y">
-            {tab === 'chats' && <ChatsTab rooms={rooms} onOpen={(r) => setOpenRoomId(r.roomId)} />}
-            {tab === 'contacts' && <ContactsTab me={boot.profile} onChat={openChatWith} />}
-            {tab === 'settings' && <SettingsTab me={boot.profile} onSignOut={() => supabase.auth.signOut()} />}
+            {tab === 'chats' && <ChatsTab snap={snap} onOpen={(c) => setOpenId(c.id)} />}
+            {tab === 'contacts' && <ContactsTab me={profile} onChat={openChatWith} />}
+            {tab === 'settings' && <SettingsTab me={profile} identity={identity} onSignOut={signOut} />}
           </main>
           <nav className="grid grid-cols-3 bg-ink-900 border-t border-ink-700 pb-safe">
             {tabs.map(({ id, label, icon: Icon }) => (
-              <button key={id} onClick={() => setTab(id)} className={`h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] ${tab === id ? 'text-zinc-100' : 'text-ink-500'}`}>
+              <button key={id} onClick={() => setTab(id)} className={`relative h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] ${tab === id ? 'text-zinc-100' : 'text-ink-500'}`}>
                 <Icon className="h-5 w-5" />{label}
+                {id === 'chats' && unreadTotal > 0 && <span className="absolute top-2 left-1/2 ml-2 min-w-4 h-4 px-1 rounded-full bg-zinc-100 text-ink-950 text-[10px] font-bold flex items-center justify-center">{unreadTotal}</span>}
               </button>
             ))}
           </nav>

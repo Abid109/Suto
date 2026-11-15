@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneOff, RefreshCcw, Video, VideoOff, Volume2, VolumeX } from 'lucide-react';
-import { CallState } from 'matrix-js-sdk/lib/webrtc/call';
-import type { CallView } from '../hooks/useMatrixCall';
+import type { CallView } from '../hooks/useCall';
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 const statusText = (v: CallView, secs: number) => {
   switch (v.state) {
-    case CallState.Ringing: return v.direction === 'incoming' ? `Incoming ${v.type} call` : 'Ringing…';
-    case CallState.InviteSent: return 'Calling…';
-    case CallState.Connected: return fmt(secs);
-    case CallState.Ended: return 'Call ended';
+    case 'ringing': return `Incoming ${v.type} call`;
+    case 'calling': return 'Calling…';
+    case 'connected': return fmt(secs);
     default: return 'Connecting…';
   }
 };
@@ -52,7 +50,7 @@ export default function CallOverlay({ view, onAnswer, onHangup, onToggleMute, on
     return () => window.clearInterval(t);
   }, [view.startedAt]);
 
-  const incomingRinging = view.direction === 'incoming' && view.state === CallState.Ringing;
+  const incomingRinging = view.direction === 'incoming' && view.state === 'ringing';
   const showRemoteVideo = view.type === 'video' && !!view.remoteStream && view.remoteStream.getVideoTracks().length > 0;
   const showLocalVideo = view.type === 'video' && !!view.localStream && !view.videoMuted;
 
@@ -70,7 +68,7 @@ export default function CallOverlay({ view, onAnswer, onHangup, onToggleMute, on
         )}
         <h2 className="text-2xl font-semibold">{view.peerName}</h2>
         <p className="text-sm text-ink-300 font-mono">{statusText(view, secs)}</p>
-        <p className="text-xs text-ink-500">End-to-end encrypted · DTLS-SRTP</p>
+        <p className="text-xs text-ink-500">Encrypted peer-to-peer call</p>
       </div>
 
       {showLocalVideo && (

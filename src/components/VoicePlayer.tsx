@@ -1,45 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play } from 'lucide-react';
-import type { MatrixEvent } from 'matrix-js-sdk';
-import { loadVoice, type VoicePayload } from '../lib/matrixClient';
+import { chat, type ChatMessage } from '../lib/chatStore';
 
 const fmt = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
 /** Downloads, decrypts client-side, and plays a voice note with a waveform scrubber. */
-export default function VoicePlayer({ event, own }: { event: MatrixEvent; own: boolean }) {
-  const [payload, setPayload] = useState<VoicePayload | null>(null);
+export default function VoicePlayer({ message, own }: { message: ChatMessage; own: boolean }) {
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const audio = useRef<HTMLAudioElement | null>(null);
   const url = useRef<string | null>(null);
 
-  const meta = useMemo(() => {
-    const c = event.getContent() as { info?: { duration?: number }; 'org.matrix.msc1767.audio'?: { duration?: number; waveform?: number[] } };
-    return { duration: c.info?.duration ?? c['org.matrix.msc1767.audio']?.duration ?? 0, waveform: c['org.matrix.msc1767.audio']?.waveform ?? [] };
-  }, [event]);
+  const meta = useMemo(() => ({ duration: message.voice?.durationMs ?? 0, waveform: message.voice?.waveform ?? [] }), [message]);
 
   useEffect(() => () => { audio.current?.pause(); if (url.current) URL.revokeObjectURL(url.current); }, []);
 
   const toggle = async () => {
     try {
+      setError(false);
       if (!audio.current) {
-        const p = payload ?? await loadVoice(event);
-        setPayload(p);
-        url.current = URL.createObjectURL(p.src);
+        setBusy(true);
+        const b = blob ?? await chat.loadVoice(message);
+        setBlob(b);
+        url.current = URL.createObjectURL(b);
         const a = new Audio(url.current);
         a.ontimeupdate = () => setProgress(a.duration ? a.currentTime / a.duration : 0);
         a.onended = () => { setPlaying(false); setProgress(0); };
         audio.current = a;
       }
       if (audio.current.paused) { await audio.current.play(); setPlaying(true); } else { audio.current.pause(); setPlaying(false); }
-    } catch { setError(true); }
+    } catch { setError(true); } finally { setBusy(false); }
   };
 
-  const bars = (payload?.waveform.length ? payload.waveform : meta.waveform);
-  const shown = bars.length ? bars : Array(32).fill(300);
-  const duration = payload?.durationMs || meta.duration;
-  const loading = !payload && !audio.current && playing;
+  const shown = meta.waveform.length ? meta.waveform : Array(32).fill(300);
+  const duration = meta.duration;
+  const loading = busy;
 
   return (
     <div className="flex items-center gap-3 min-w-[220px]">

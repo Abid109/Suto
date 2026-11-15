@@ -65,7 +65,7 @@ export default function ContactsTab({ me, onChat }: Props) {
                 <div className="flex-1 min-w-0"><div className="font-medium truncate">@{p.username}</div></div>
                 {!r && <button className="btn btn-ghost h-9 px-3 text-xs" onClick={() => act(() => sendFriendRequest(me.id, p.id))}><UserPlus className="h-4 w-4" />Add</button>}
                 {r?.status === 'pending' && <span className="text-xs text-ink-500">{r.requester === me.id ? 'Requested' : 'Wants to connect'}</span>}
-                {r?.status === 'accepted' && p.matrix_user_id && <button className="btn btn-primary h-9 px-3 text-xs" onClick={() => onChat(p)}><MessageCircle className="h-4 w-4" />Chat</button>}
+                {r?.status === 'accepted' && <button className="btn btn-primary h-9 px-3 text-xs" onClick={() => onChat(p)}><MessageCircle className="h-4 w-4" />Chat</button>}
               </div>
             );
           })}
@@ -96,7 +96,7 @@ export default function ContactsTab({ me, onChat }: Props) {
             <div key={f.id} className="flex items-center gap-3 py-2">
               <Avatar name={p.username} />
               <div className="flex-1 truncate font-medium">@{p.username}</div>
-              <button className="btn btn-primary h-9 px-3 text-xs" disabled={!p.matrix_user_id} onClick={() => onChat(p)}><MessageCircle className="h-4 w-4" />Chat</button>
+              <button className="btn btn-primary h-9 px-3 text-xs" onClick={() => onChat(p)}><MessageCircle className="h-4 w-4" />Chat</button>
             </div>
           );
         })}

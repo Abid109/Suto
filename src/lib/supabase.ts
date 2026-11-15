@@ -1,10 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 import { config } from './config';
+import type { KeyBackup } from './crypto';
 
 export interface Profile {
   id: string;
   username: string;
-  matrix_user_id: string | null;
+  public_key: JsonWebKey | null;
   avatar_url: string | null;
   created_at: string;
 }
@@ -16,7 +17,7 @@ export interface Friendship {
   status: 'pending' | 'accepted' | 'blocked';
 }
 
-// Placeholder values keep createClient from throwing when the build has no secrets;
+// Placeholder values keep createClient from throwing when a build has no secrets;
 // the UI shows a configuration screen in that case.
 export const supabase = createClient(
   config.supabaseUrl || 'https://placeholder.supabase.co',
@@ -26,11 +27,40 @@ export const supabase = createClient(
 
 export const normalizeUsername = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
 
+const PROFILE_COLS = 'id, username, public_key, avatar_url, created_at';
+
+export async function getProfile(id: string): Promise<Profile | null> {
+  const { data, error } = await supabase.from('profiles').select(PROFILE_COLS).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data as Profile | null;
+}
+
+export async function ensureProfile(userId: string, username: string): Promise<Profile> {
+  const existing = await getProfile(userId);
+  if (existing) return existing;
+  const { data, error } = await supabase
+    .from('profiles').insert({ id: userId, username: normalizeUsername(username) }).select(PROFILE_COLS).single();
+  if (error) throw error;
+  return data as Profile;
+}
+
+export async function publishPublicKey(userId: string, publicKey: JsonWebKey): Promise<void> {
+  const { error } = await supabase.from('profiles').update({ public_key: publicKey }).eq('id', userId);
+  if (error) throw error;
+}
+
 export async function searchProfiles(query: string, myId: string): Promise<Profile[]> {
   const q = normalizeUsername(query);
   if (q.length < 2) return [];
   const { data, error } = await supabase
-    .from('profiles').select('*').ilike('username', `${q}%`).neq('id', myId).limit(20);
+    .from('profiles').select(PROFILE_COLS).ilike('username', `${q}%`).neq('id', myId).limit(20);
+  if (error) throw error;
+  return (data ?? []) as Profile[];
+}
+
+export async function getProfilesByIds(ids: string[]): Promise<Profile[]> {
+  if (!ids.length) return [];
+  const { data, error } = await supabase.from('profiles').select(PROFILE_COLS).in('id', ids);
   if (error) throw error;
   return (data ?? []) as Profile[];
 }
@@ -40,13 +70,6 @@ export async function getFriendships(myId: string): Promise<Friendship[]> {
     .from('friendships').select('*').or(`requester.eq.${myId},addressee.eq.${myId}`);
   if (error) throw error;
   return (data ?? []) as Friendship[];
-}
-
-export async function getProfilesByIds(ids: string[]): Promise<Profile[]> {
-  if (!ids.length) return [];
-  const { data, error } = await supabase.from('profiles').select('*').in('id', ids);
-  if (error) throw error;
-  return (data ?? []) as Profile[];
 }
 
 export async function sendFriendRequest(myId: string, otherId: string) {
@@ -64,24 +87,14 @@ export async function removeFriendship(id: string) {
   if (error) throw error;
 }
 
-export async function ensureProfile(userId: string, username: string): Promise<Profile> {
-  const { data: existing } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-  if (existing) return existing as Profile;
-  const { data, error } = await supabase
-    .from('profiles').insert({ id: userId, username: normalizeUsername(username) }).select().single();
+// ── encrypted key backup ──
+export async function getKeyBackup(userId: string): Promise<KeyBackup | null> {
+  const { data, error } = await supabase.from('key_backups').select('blob').eq('user_id', userId).maybeSingle();
   if (error) throw error;
-  return data as Profile;
+  return (data?.blob as KeyBackup | undefined) ?? null;
 }
 
-export interface MatrixCredentials { matrix_user_id: string; localpart: string; password: string }
-
-export async function provisionMatrixUser(): Promise<void> {
-  const { error } = await supabase.functions.invoke('provision-matrix-user', { body: { action: 'provision' } });
+export async function saveKeyBackup(userId: string, blob: KeyBackup): Promise<void> {
+  const { error } = await supabase.from('key_backups').upsert({ user_id: userId, blob, updated_at: new Date().toISOString() });
   if (error) throw error;
-}
-
-export async function fetchMatrixCredentials(): Promise<MatrixCredentials> {
-  const { data, error } = await supabase.functions.invoke('provision-matrix-user', { body: { action: 'credentials' } });
-  if (error) throw error;
-  return data as MatrixCredentials;
 }
