@@ -1659,6 +1659,8 @@
 
     /* Light mode for low-end phones: no blur, no transitions */
     html.lite *, html.lite *::before, html.lite *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; transition: none !important; scroll-behavior: auto !important; }
+
+    .msg-wrap { contain: layout style; }
   </style>
 </head>
 <body>
@@ -2690,7 +2692,44 @@
       }
 
       const localBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sotto_local_bus_v1') : null;
+      // In the Android app the whole local store (all chats) used to be parsed and re-serialised on every
+      // single message, which is what makes old phones stutter. There the store is now kept in memory
+      // and written to storage a moment later (and always when the app goes to the background).
+      // A plain browser keeps the original immediate behaviour (other tabs read the same storage).
+      const NATIVE_SHELL = Boolean(window.SottoAndroid);
+      let storeCache = null;
+      let storeDirty = false;
+      let storeFlushTimer = null;
+      let storeFirstDirtyAt = 0;
+      function flushLocalStore() {
+        clearTimeout(storeFlushTimer);
+        storeFlushTimer = null;
+        storeFirstDirtyAt = 0;
+        if (storeCache && storeDirty) {
+          storeDirty = false;
+          writeLocalStore(storeCache);
+        }
+      }
+      window.addEventListener('pagehide', flushLocalStore);
+      window.addEventListener('beforeunload', flushLocalStore);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flushLocalStore(); });
       function loadLocalStore() {
+        if (NATIVE_SHELL && storeCache) return storeCache;
+        const st = readLocalStore();
+        if (NATIVE_SHELL) storeCache = st;
+        return st;
+      }
+      function saveLocalStore(store) {
+        if (!NATIVE_SHELL) { writeLocalStore(store); return; }
+        storeCache = store;
+        storeDirty = true;
+        const now = Date.now();
+        if (!storeFirstDirtyAt) storeFirstDirtyAt = now;
+        clearTimeout(storeFlushTimer);
+        // Wait for a burst to finish, but never hold changes back for more than 4 seconds.
+        storeFlushTimer = setTimeout(flushLocalStore, Math.min(700, Math.max(0, 4000 - (now - storeFirstDirtyAt))));
+      }
+      function readLocalStore() {
         try {
           const raw = safeStorage.get(LOCAL_STORE_KEY);
           if (raw) {
@@ -2708,7 +2747,7 @@
         } catch {}
         return { users: {}, contacts: {}, rooms: {}, messages: {}, reactions: {}, deletedIds: {}, deletedRooms: {} };
       }
-      function saveLocalStore(store) {
+      function writeLocalStore(store) {
         if (safeStorage.set(LOCAL_STORE_KEY, JSON.stringify(store))) return;
         const trimmed = {
           users: store.users || {},
@@ -3871,6 +3910,17 @@
         });
       }
 
+      // Redraw once per frame no matter how many messages arrived in it (history sync, reconnects).
+      let roomsRaf = 0, msgsRaf = 0;
+      function renderRoomsSoon() {
+        if (roomsRaf) return;
+        roomsRaf = requestAnimationFrame(() => { roomsRaf = 0; renderRooms(); });
+      }
+      function renderMessagesSoon() {
+        if (msgsRaf) return;
+        msgsRaf = requestAnimationFrame(() => { msgsRaf = 0; renderMessages(); });
+      }
+
       async function ingestIncomingMessage(m, isHistory = false) {
         if (!m || !m.id || state.seenMsgIds.has(m.id)) return;
         const room = state.rooms.find(r => r.id === m.roomId);
@@ -3887,8 +3937,8 @@
         const dec = await decryptMsg(m, room);
         state.messagesByRoom[m.roomId] = [...(state.messagesByRoom[m.roomId] || []), dec];
         room.updatedAt = Math.max(room.updatedAt || 0, m.createdAt || Date.now());
-        renderRooms();
-        if (state.activeRoomId === m.roomId) renderMessages();
+        renderRoomsSoon();
+        if (state.activeRoomId === m.roomId) renderMessagesSoon();
         if (!isHistory && !dec.deleted) notifyIncomingMessage(m, room, dec);
         if (m.senderId !== state.identity.userId) {
           clearTypingFor(m.roomId, m.senderId);
