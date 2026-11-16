@@ -59,6 +59,8 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
   private static final int REQ_MEDIA = 7001;
   private static final int REQ_NOTIF = 7002;
+  // True only while the app screen is in front. The WebView's document.hidden is unreliable on Android.
+  static volatile boolean foreground = false;
   private static final Object QUEUE_LOCK = new Object();
   private static WeakReference<MainActivity> live = new WeakReference<>(null);
   private PermissionRequest pending;
@@ -207,7 +209,20 @@ public class MainActivity extends BridgeActivity {
   }
 
   @Override
+  public void onResume() {
+    super.onResume();
+    foreground = true;
+  }
+
+  @Override
+  public void onPause() {
+    foreground = false;
+    super.onPause();
+  }
+
+  @Override
   public void onDestroy() {
+    foreground = false;
     if (live.get() == this) live = new WeakReference<>(null);
     if (isFinishing()) SottoService.stop(this); // no web app left to keep alive
     super.onDestroy();
@@ -302,6 +317,9 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public void clearRoom(String room) { SottoNotifier.clearRoom(MainActivity.this, room); }
+
+    @JavascriptInterface
+    public boolean isForeground() { return foreground; }
 
     @JavascriptInterface
     public String drain() {

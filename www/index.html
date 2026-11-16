@@ -2300,9 +2300,9 @@
         const roomPrefs = getRoomPrefs(room.id);
         if (roomPrefs.muted) return;
 
-        if (nat() && (document.hidden || state.activeRoomId !== room.id)) {
+        if (nat() && (natInBackground() || state.activeRoomId !== room.id)) {
           natAnnounceMessage(msg, room, decMsg); // system heads-up notification with sound, reply and mark-as-read
-          if (!document.hidden && s.soundEnabled) playTone('message');
+          if (!natInBackground() && s.soundEnabled) playTone('message');
           return;
         }
         if (s.soundEnabled) playTone('message');
@@ -4482,7 +4482,7 @@
             $('incomingCallerName').textContent = d.caller?.displayName || 'Participant';
             $('incomingCallBox').classList.remove('hidden');
             if (!state.settings.dndEnabled && !getRoomPrefs(d.call.roomId).muted) {
-              if (nat() && document.hidden) natCall('showCall', { roomId: d.call.roomId, caller: d.caller?.displayName || 'Participant', mode: d.call.mode, room: r ? roomName(r) : '' });
+              if (nat() && natInBackground()) natCall('showCall', { roomId: d.call.roomId, caller: d.caller?.displayName || 'Participant', mode: d.call.mode, room: r ? roomName(r) : '' });
               else if (state.settings.callRingtoneEnabled) playTone('call');
             }
           }
@@ -5332,6 +5332,13 @@
       function nat() { return typeof window.SottoNotify !== 'undefined' ? window.SottoNotify : null; }
       function natCall(fn, arg) {
         try { const n = nat(); if (!n || !n[fn]) return null; return arg === undefined ? n[fn]() : n[fn](typeof arg === 'string' ? arg : JSON.stringify(arg)); } catch { return null; }
+      }
+      // True when the app screen is not in front. Asks Android directly: document.hidden is unreliable in a WebView.
+      function natInBackground() {
+        const n = nat();
+        if (!n) return false;
+        try { if (typeof n.isForeground === 'function') return !n.isForeground(); } catch {}
+        return document.hidden;
       }
       function natStatus() { try { return JSON.parse(natCall('status') || 'null'); } catch { return null; } }
       function natAnnounceMessage(msg, room, decMsg) {
