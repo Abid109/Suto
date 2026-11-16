@@ -2300,6 +2300,11 @@
         const roomPrefs = getRoomPrefs(room.id);
         if (roomPrefs.muted) return;
 
+        if (nat() && (document.hidden || state.activeRoomId !== room.id)) {
+          natAnnounceMessage(msg, room, decMsg); // system heads-up notification with sound, reply and mark-as-read
+          if (!document.hidden && s.soundEnabled) playTone('message');
+          return;
+        }
         if (s.soundEnabled) playTone('message');
         if (s.vibrateEnabled && navigator.vibrate) {
           try { navigator.vibrate(40); } catch {}
@@ -2470,6 +2475,20 @@
         } finally { clearTimeout(timer); }
       }
 
+      // Timers in a hidden page are throttled to ~1/min on Android, which starves the MQTT keep-alive and
+      // drops the connection. A Worker's timers are not throttled, so heartbeats run from there.
+      const Ticker = (() => {
+        let w = null, n = 0; const fns = new Map(), fb = new Map();
+        try {
+          w = new Worker(URL.createObjectURL(new Blob(['const t={};onmessage=e=>{const d=e.data;if(d.stop){clearInterval(t[d.id]);delete t[d.id];}else t[d.id]=setInterval(()=>postMessage(d.id),d.ms);};'], { type: 'text/javascript' })));
+          w.onmessage = (e) => { try { fns.get(e.data)?.(); } catch {} };
+        } catch { w = null; }
+        return {
+          start(fn, ms) { const id = ++n; if (w) { fns.set(id, fn); w.postMessage({ id, ms }); } else fb.set(id, setInterval(fn, ms)); return id; },
+          stop(id) { if (!id) return; if (fns.delete(id)) w.postMessage({ id, stop: true }); else if (fb.has(id)) { clearInterval(fb.get(id)); fb.delete(id); } }
+        };
+      })();
+
       class MqttWsClient {
         constructor(url, clientId) {
           this.url = url; this.clientId = clientId; this.ws = null;
@@ -2502,7 +2521,7 @@
             };
             this.ws.onerror = () => fail(new Error(`WebSocket error (${this.url})`));
             this.ws.onclose = () => {
-              clearInterval(this.pingTimer);
+              Ticker.stop(this.pingTimer);
               if (!settled) fail(new Error(`Connection closed (${this.url})`));
               else if (this.onClose) this.onClose();
             };
@@ -2515,7 +2534,7 @@
               for (const p of pkts) {
                 if (p.type === 2 && !settled) {
                   settled = true; clearTimeout(timer);
-                  this.pingTimer = setInterval(() => {
+                  this.pingTimer = Ticker.start(() => {
                     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(new Uint8Array([0xC0, 0x00]));
                   }, 25000);
                   resolve(this);
@@ -2562,7 +2581,7 @@
           this.ws.send(new Uint8Array([retain ? 0x31 : 0x30, ...MqttWsClient.encodeVarInt(t.length + p.length), ...t, ...p]));
           return true;
         }
-        close() { clearInterval(this.pingTimer); this.onClose = null; try { this.ws?.close(); } catch {} }
+        close() { Ticker.stop(this.pingTimer); this.onClose = null; try { this.ws?.close(); } catch {} }
       }
 
       // The public brokers are independent servers that do not share messages. If two phones
@@ -3477,7 +3496,7 @@
       }
 
       function stopPresenceLoop() {
-        clearInterval(state.presenceTimer);
+        Ticker.stop(state.presenceTimer);
         clearInterval(state.presenceSweepTimer);
         state.presenceTimer = null;
         state.presenceSweepTimer = null;
@@ -3489,7 +3508,7 @@
         if (state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
           broadcastPresence(true, true);
         }
-        state.presenceTimer = setInterval(() => {
+        state.presenceTimer = Ticker.start(() => {
           if (state.identity && state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
             broadcastPresence(true, false);
           }
@@ -4071,7 +4090,7 @@
       }
 
       function markRoomSeen(roomId) {
-        if (viewingRoom(roomId)) sendReceipts(roomId, state.rawMessages[roomId] || [], 2);
+        if (viewingRoom(roomId)) { sendReceipts(roomId, state.rawMessages[roomId] || [], 2); if (nat()) natCall('clearRoom', roomId); }
       }
 
       // Receipts are fire-and-forget over a public broker, and Android freezes a backgrounded
@@ -4106,7 +4125,7 @@
         }
         pollReceipts(true);
       }
-      setInterval(() => pollReceipts(false), 4000);
+      Ticker.start(() => pollReceipts(false), 4000);
 
       // Peers that have sent us a receipt, typing event or ack run a version that understands
       // them. Only for those can a missing receipt mean "not delivered" (an old app never replies).
@@ -4462,13 +4481,15 @@
             $('incomingCallMeta').textContent = `Incoming ${d.call.mode} call · ${r ? roomName(r) : ''}`;
             $('incomingCallerName').textContent = d.caller?.displayName || 'Participant';
             $('incomingCallBox').classList.remove('hidden');
-            if (!state.settings.dndEnabled && !getRoomPrefs(d.call.roomId).muted && state.settings.callRingtoneEnabled) {
-              playTone('call');
+            if (!state.settings.dndEnabled && !getRoomPrefs(d.call.roomId).muted) {
+              if (nat() && document.hidden) natCall('showCall', { roomId: d.call.roomId, caller: d.caller?.displayName || 'Participant', mode: d.call.mode, room: r ? roomName(r) : '' });
+              else if (state.settings.callRingtoneEnabled) playTone('call');
             }
           }
           renderRooms();
         } else if (d.type === 'call:ended') {
           delete state.activeCalls[d.roomId];
+          natCall('cancelCall', d.roomId);
           if (state.incomingCall?.call.roomId === d.roomId) { state.incomingCall = null; $('incomingCallBox').classList.add('hidden'); }
           if (state.activeCall?.roomId === d.roomId) endCallCleanup();
           renderRooms();
@@ -5305,6 +5326,78 @@
         }
       }
 
+      // ───────── Android notifications (SottoNotify bridge in MainActivity.java) ─────────
+      // Heads-up notifications for messages and calls, inline reply / mark-as-read from the shade, and a
+      // foreground service so the connection stays alive with the app in the background.
+      function nat() { return typeof window.SottoNotify !== 'undefined' ? window.SottoNotify : null; }
+      function natCall(fn, arg) {
+        try { const n = nat(); if (!n || !n[fn]) return null; return arg === undefined ? n[fn]() : n[fn](typeof arg === 'string' ? arg : JSON.stringify(arg)); } catch { return null; }
+      }
+      function natStatus() { try { return JSON.parse(natCall('status') || 'null'); } catch { return null; } }
+      function natAnnounceMessage(msg, room, decMsg) {
+        const sender = (room.members || []).find(u => u.id === msg.senderId) || state.meshUsers.get(msg.senderId);
+        const group = room.type === 'group';
+        const who = sender?.displayName || 'Participant';
+        const s = state.settings;
+        natCall('showMessage', {
+          roomId: room.id, msgId: msg.id, group, sender: who, title: group ? roomName(room) : who,
+          text: (s.showPreviewInNotifications === false || decMsg?.decryptError) ? 'New encrypted message' : msgPreviewLabel(decMsg, 'New encrypted message'),
+          ts: msg.createdAt || Date.now()
+        });
+      }
+      async function quickReply(roomId, text, attempt = 0) {
+        const room = state.rooms.find(r => r.id === roomId);
+        text = String(text || '').trim();
+        if (!room || !text || !state.identity) return false;
+        try {
+          const k = await getRoomKey(room, room.keyVersion);
+          if (!k) return false;
+          const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
+          const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify({ text })), aad, state.identity.ecdsaPrivateKey);
+          const msg = { id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), roomId: room.id, senderId: state.identity.userId, kind: 'text', ...enc, keyVersion: room.keyVersion, createdAt: Date.now() };
+          if (localOnly(room.id)) { await deliverOfflineMessage(msg); return true; }
+          if (!sendSignal({ type: 'message:send', message: msg })) {
+            if (attempt < 6) { reconnectRelay(state.identity); setTimeout(() => quickReply(roomId, text, attempt + 1), 2500); }
+            return false;
+          }
+          sendReceipts(roomId, state.rawMessages[roomId] || loadLocalStore().messages[roomId] || [], 2); // replying means it was read
+          return true;
+        } catch { return false; }
+      }
+      function markReadFromNotification(roomId) {
+        const msgs = state.rawMessages[roomId] || loadLocalStore().messages[roomId] || [];
+        sendReceipts(roomId, msgs, 2);
+        natCall('clearRoom', roomId);
+      }
+      function handleNativeAction(a) {
+        if (!a || !a.action) return;
+        if (a.action === 'reply') quickReply(a.roomId, a.text);
+        else if (a.action === 'read') markReadFromNotification(a.roomId);
+        else if (a.action === 'open') { if (state.rooms.some(r => r.id === a.roomId)) selectRoom(a.roomId); }
+        else if (a.action === 'call-accept') {
+          if (state.incomingCall?.call?.roomId === a.roomId) beginCall(a.roomId, state.incomingCall.call.mode, true);
+        } else if (a.action === 'call-decline') {
+          if (state.incomingCall?.call?.roomId === a.roomId) $('declineCallBtn').onclick();
+        }
+      }
+      // Native pushes actions (reply typed in the shade, tap, accept...) into a queue and pokes this.
+      window.sottoNotifDrain = function () {
+        if (!state.identity) return;
+        let list = [];
+        try { list = JSON.parse(natCall('drain') || '[]'); } catch {}
+        for (const a of list) handleNativeAction(a);
+      };
+      let nativeNotifyInit = false;
+      function initNativeNotify() {
+        if (nativeNotifyInit || !nat() || !state.identity) return;
+        nativeNotifyInit = true;
+        natCall('start');
+        let asked = false; try { asked = localStorage.getItem('sotto_perm_asked_v1') === '1'; } catch {}
+        if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
+        window.sottoNotifDrain();
+      }
+      Ticker.start(() => { if (nativeNotifyInit && !document.hidden) window.sottoNotifDrain(); }, 3000);
+
       async function sendText() {
         const inp = $('msgInput');
         const text = inp.value.trim();
@@ -5590,6 +5683,7 @@
           $('toggleCamBtn').querySelector('.lbl').textContent = state.videoEnabled ? 'Camera' : 'Cam off';
           state.activeCall = { roomId, mode, startedAt: Date.now() };
           $('incomingCallBox').classList.add('hidden');
+          natCall('cancelCall', roomId);
           $('callStage').classList.remove('hidden');
           const room = state.rooms.find(r => r.id === roomId);
           $('callRoomTitle').textContent = room ? roomName(room) : 'Call';
@@ -5623,7 +5717,7 @@
       $('joinCallVideoBtn').onclick = () => state.activeRoomId && beginCall(state.activeRoomId, 'video', true);
       $('acceptCallBtn').onclick = () => state.incomingCall && beginCall(state.incomingCall.call.roomId, state.incomingCall.call.mode, true);
       $('declineCallBtn').onclick = () => {
-        if (state.incomingCall) sendSignal({ type: 'call:decline', roomId: state.incomingCall.call.roomId });
+        if (state.incomingCall) { sendSignal({ type: 'call:decline', roomId: state.incomingCall.call.roomId }); natCall('cancelCall', state.incomingCall.call.roomId); }
         state.incomingCall = null; $('incomingCallBox').classList.add('hidden');
       };
       $('hangupBtn').onclick = () => {
@@ -6439,6 +6533,41 @@
 
       // Voice/video calls go phone-to-phone. On mobile data or strict networks that only works
       // through a TURN relay, which needs credentials (a free account is enough).
+      // Settings > Notifications: system permission, battery exemption, background connection (Android app only).
+      function buildNativeNotifGroup() {
+        const g = document.createElement('div');
+        g.className = 'setting-group';
+        const mk = (title, desc) => {
+          const row = document.createElement('div'); row.className = 'setting-row';
+          const info = document.createElement('div'); info.className = 'setting-info';
+          const t = document.createElement('div'); t.className = 'setting-title'; t.textContent = title;
+          const d = document.createElement('div'); d.className = 'setting-desc'; d.textContent = desc;
+          info.append(t, d);
+          const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-outline'; btn.style.cssText = 'height:34px;padding:0 12px;flex:none';
+          row.append(info, btn);
+          return { row, desc: d, btn };
+        };
+        const notif = mk('Message & call alerts', '');
+        const batt = mk('Run without interruptions', '');
+        const bgRow = makeSwitchRow('Stay connected in background', 'Keeps Sotto running (shows a small status notification) so messages and calls arrive with the app closed to the home screen', (natStatus() || {}).background !== false, (val) => natCall('setBackground', val ? '1' : '0'));
+        const test = mk('Test notification', 'Shows a sample message with the reply box');
+        test.btn.textContent = 'Send test'; test.btn.onclick = () => natCall('test');
+        const refresh = () => {
+          const st = natStatus() || {};
+          notif.desc.textContent = st.notif ? 'On: heads-up alerts with sound, reply and mark as read' : 'Off: Android is blocking Sotto notifications';
+          notif.btn.textContent = st.notif ? 'Settings' : 'Allow';
+          batt.desc.textContent = st.battery ? 'On: Android will not put Sotto to sleep' : 'Off: Android may delay messages when the phone is idle';
+          batt.btn.textContent = st.battery ? 'Settings' : 'Allow';
+        };
+        notif.btn.onclick = () => { const st = natStatus() || {}; natCall(st.notif ? 'openAppSettings' : 'requestNotifications'); setTimeout(refresh, 1500); };
+        batt.btn.onclick = () => { const st = natStatus() || {}; natCall(st.battery ? 'openBatterySettings' : 'requestBattery'); };
+        window.addEventListener('focus', () => { if (g.isConnected) refresh(); });
+        document.addEventListener('visibilitychange', () => { if (g.isConnected && !document.hidden) refresh(); });
+        refresh();
+        g.append(notif.row, batt.row, bgRow, test.row);
+        return g;
+      }
+
       function buildCallRelayGroup() {
         const g = document.createElement('div');
         g.className = 'setting-group';
@@ -6650,6 +6779,7 @@
               );
               panel.appendChild(cGroup);
             } else if (activeTab === 'notifications') {
+              if (nat()) panel.appendChild(buildNativeNotifGroup());
               const nGroup = document.createElement('div');
               nGroup.className = 'setting-group';
 
@@ -8262,6 +8392,7 @@
           renderRooms();
           startPresenceLoop();
           setTimeout(resyncAfterWake, 1500);
+          setTimeout(initNativeNotify, 2500);
         })();
         try {
           return await mqttConnectPromise;

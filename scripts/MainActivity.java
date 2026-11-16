@@ -3,6 +3,7 @@ package app.sotto.messenger;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.Signature;
@@ -11,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
@@ -22,6 +24,7 @@ import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.view.ViewCompat;
@@ -30,6 +33,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -38,6 +42,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.HashSet;
 import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,6 +58,9 @@ import java.util.List;
  */
 public class MainActivity extends BridgeActivity {
   private static final int REQ_MEDIA = 7001;
+  private static final int REQ_NOTIF = 7002;
+  private static final Object QUEUE_LOCK = new Object();
+  private static WeakReference<MainActivity> live = new WeakReference<>(null);
   private PermissionRequest pending;
   private boolean bridgeChecked = false;
   private int lastKb = -1;
@@ -97,6 +105,10 @@ public class MainActivity extends BridgeActivity {
 
     webView.addJavascriptInterface(new DownloadBridge(), "SottoAndroid");
     webView.addJavascriptInterface(new UpdateBridge(), "SottoUpdate");
+    webView.addJavascriptInterface(new NotifyBridge(), "SottoNotify");
+    live = new WeakReference<>(this);
+    SottoNotifier.ensureChannels(this);
+    handleNotificationIntent(getIntent());
 
     // Some phones let the keyboard cover the WebView instead of resizing it, which hides the message
     // box. Tell the page how tall the keyboard is so it can shrink its own layout.
@@ -171,6 +183,7 @@ public class MainActivity extends BridgeActivity {
   @Override
   public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (requestCode == REQ_NOTIF) { requestBatteryExemption(); return; }
     if (requestCode != REQ_MEDIA || pending == null) return;
     PermissionRequest request = pending;
     pending = null;
@@ -183,6 +196,182 @@ public class MainActivity extends BridgeActivity {
     }
     if (allowed.isEmpty()) request.deny();
     else request.grant(allowed.toArray(new String[0]));
+  }
+
+  // ───────────────────────── notifications ─────────────────────────
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    handleNotificationIntent(intent);
+  }
+
+  @Override
+  public void onDestroy() {
+    if (live.get() == this) live = new WeakReference<>(null);
+    if (isFinishing()) SottoService.stop(this); // no web app left to keep alive
+    super.onDestroy();
+  }
+
+  /** A tap on a notification (open chat, answer call) arrives as intent extras: queue it for the web app. */
+  private void handleNotificationIntent(Intent intent) {
+    if (intent == null) return;
+    String action = intent.getStringExtra(SottoNotifier.X_ACTION);
+    String room = intent.getStringExtra(SottoNotifier.X_ROOM);
+    if (action == null) return;
+    intent.removeExtra(SottoNotifier.X_ACTION);
+    try {
+      if (action.startsWith("call")) {
+        // show over the lock screen and wake the display for an incoming call
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+        if (room != null && !room.isEmpty()) SottoNotifier.cancelCall(this, room);
+      }
+      if ("call-open".equals(action)) return;
+      JSONObject o = new JSONObject();
+      o.put("action", action);
+      o.put("roomId", room == null ? "" : room);
+      enqueueAndDispatch(this, o);
+    } catch (Exception ignored) { }
+  }
+
+  /** Stores an action for the web app and, if it is running, tells it to collect. True if the app is running. */
+  static boolean enqueueAndDispatch(Context c, JSONObject action) {
+    synchronized (QUEUE_LOCK) {
+      android.content.SharedPreferences sp = c.getSharedPreferences(SottoNotifier.PREFS, Context.MODE_PRIVATE);
+      JSONArray q;
+      try { q = new JSONArray(sp.getString("queue", "[]")); } catch (Exception e) { q = new JSONArray(); }
+      q.put(action);
+      sp.edit().putString("queue", q.toString()).apply();
+    }
+    final MainActivity a = live.get();
+    if (a == null) return false;
+    a.runOnUiThread(() -> {
+      try { a.getBridge().getWebView().evaluateJavascript("window.sottoNotifDrain&&window.sottoNotifDrain()", null); } catch (Exception ignored) { }
+    });
+    return true;
+  }
+
+  private void requestBatteryExemption() {
+    runOnUiThread(() -> {
+      try {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null && Build.VERSION.SDK_INT >= 23 && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+          Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()));
+          startActivity(i);
+        }
+      } catch (Exception e) {
+        try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
+      }
+    });
+  }
+
+  private void requestNotificationPermission() {
+    runOnUiThread(() -> {
+      if (Build.VERSION.SDK_INT >= 33
+          && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        ActivityCompat.requestPermissions(this, new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+      } else if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+        openAppNotificationSettings();
+      }
+    });
+  }
+
+  private void openAppNotificationSettings() {
+    try {
+      Intent i = Build.VERSION.SDK_INT >= 26
+          ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+          : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+      startActivity(i);
+    } catch (Exception ignored) { }
+  }
+
+  /** Exposed to the web app as window.SottoNotify. JavaScript calls arrive on a background thread. */
+  private class NotifyBridge {
+    @JavascriptInterface
+    public void showMessage(String json) {
+      try { SottoNotifier.showMessage(MainActivity.this, new JSONObject(json)); } catch (Exception ignored) { }
+    }
+
+    @JavascriptInterface
+    public void showCall(String json) {
+      try { SottoNotifier.showCall(MainActivity.this, new JSONObject(json)); } catch (Exception ignored) { }
+    }
+
+    @JavascriptInterface
+    public void cancelCall(String room) { SottoNotifier.cancelCall(MainActivity.this, room); }
+
+    @JavascriptInterface
+    public void clearRoom(String room) { SottoNotifier.clearRoom(MainActivity.this, room); }
+
+    @JavascriptInterface
+    public String drain() {
+      synchronized (QUEUE_LOCK) {
+        android.content.SharedPreferences sp = getSharedPreferences(SottoNotifier.PREFS, Context.MODE_PRIVATE);
+        String q = sp.getString("queue", "[]");
+        sp.edit().putString("queue", "[]").apply();
+        return q;
+      }
+    }
+
+    @JavascriptInterface
+    public String status() {
+      try {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        JSONObject o = new JSONObject();
+        o.put("notif", NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled());
+        o.put("battery", pm != null && Build.VERSION.SDK_INT >= 23 && pm.isIgnoringBatteryOptimizations(getPackageName()));
+        o.put("background", SottoNotifier.backgroundEnabled(MainActivity.this));
+        return o.toString();
+      } catch (Exception e) { return "{}"; }
+    }
+
+    @JavascriptInterface
+    public void start() { if (SottoNotifier.backgroundEnabled(MainActivity.this)) SottoService.start(MainActivity.this); }
+
+    @JavascriptInterface
+    public void setBackground(String on) {
+      boolean enable = "1".equals(on);
+      getSharedPreferences(SottoNotifier.PREFS, Context.MODE_PRIVATE).edit().putBoolean("bg", enable).apply();
+      if (enable) SottoService.start(MainActivity.this); else SottoService.stop(MainActivity.this);
+    }
+
+    /** First run: ask for notifications, then (from the permission result) for the battery exemption. */
+    @JavascriptInterface
+    public void requestAll() {
+      if (Build.VERSION.SDK_INT >= 33
+          && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        requestNotificationPermission();
+      } else {
+        requestBatteryExemption();
+      }
+    }
+
+    @JavascriptInterface
+    public void requestNotifications() { requestNotificationPermission(); }
+
+    @JavascriptInterface
+    public void requestBattery() { requestBatteryExemption(); }
+
+    @JavascriptInterface
+    public void openAppSettings() { runOnUiThread(() -> openAppNotificationSettings()); }
+
+    @JavascriptInterface
+    public void openBatterySettings() {
+      runOnUiThread(() -> { try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { } });
+    }
+
+    @JavascriptInterface
+    public void test() {
+      try {
+        JSONObject o = new JSONObject();
+        o.put("roomId", "__test__");
+        o.put("sender", "Sotto");
+        o.put("title", "Sotto");
+        o.put("text", "Notifications are working. Try the Reply box.");
+        o.put("ts", System.currentTimeMillis());
+        SottoNotifier.showMessage(MainActivity.this, o);
+      } catch (Exception ignored) { }
+    }
   }
 
   // ───────────────────────── downloads ─────────────────────────
