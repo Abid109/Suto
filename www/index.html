@@ -1683,6 +1683,7 @@
         <h1>Create your local keypair</h1>
         <p class="desc">Your encryption and signing keys are generated inside this browser. Only public keys and your chosen profile are shared with the relay.</p>
         <form id="setupForm">
+          <div id="quickFields">
           <div class="field">
             <label for="setupName">Display name</label>
             <input id="setupName" type="text" maxlength="48" placeholder="e.g. Elena Rostova" required />
@@ -1695,6 +1696,22 @@
             <label for="setupBio">Bio <span style="font-weight:400">(optional)</span></label>
             <input id="setupBio" type="text" maxlength="160" placeholder="Short note about yourself" />
           </div>
+          </div>
+          <div id="accountFields" class="hidden">
+            <div class="field">
+              <label for="acctUser">Username</label>
+              <input id="acctUser" class="mono" type="text" maxlength="28" placeholder="elena" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="acctPass">Password <span style="font-weight:400">(at least 10 characters)</span></label>
+              <input id="acctPass" type="password" autocomplete="current-password" placeholder="A long passphrase" />
+            </div>
+            <div class="field">
+              <label for="acctName">Display name <span style="font-weight:400">(optional)</span></label>
+              <input id="acctName" type="text" maxlength="48" placeholder="Shown to your contacts" />
+            </div>
+            <p class="desc" style="font-size:12px;margin:0 0 12px">New here? Pick a username and password and it creates your account. On a new phone, enter the same ones to get the same account and your chats back. There is no password reset: nobody, including us, can recover a forgotten password.</p>
+          </div>
           <div id="setupErrBox" class="err-box hidden">
             <div id="setupErr" class="err-text"></div>
             <div id="setupErrActions" class="err-actions hidden">
@@ -1706,6 +1723,7 @@
             <svg class="ic" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
             <span>Generate keys &amp; enter</span>
           </button>
+          <button id="setupModeBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Sign in with an account (use it on any phone)</button>
         </form>
         <div class="divider-top">
           <span style="font-size:12px;color:var(--muted)">Have a key backup?</span>
@@ -2720,9 +2738,10 @@
         return st;
       }
       function saveLocalStore(store) {
-        if (!NATIVE_SHELL) { writeLocalStore(store); return; }
+        if (!NATIVE_SHELL) { writeLocalStore(store); if (state.identity?.account) scheduleAccountSync(); return; }
         storeCache = store;
         storeDirty = true;
+        if (state.identity?.account) scheduleAccountSync();
         const now = Date.now();
         if (!storeFirstDirtyAt) storeFirstDirtyAt = now;
         clearTimeout(storeFlushTimer);
@@ -6138,6 +6157,7 @@
             <div style="font-size:12px;font-weight:600">Cryptographic Fingerprint</div>
             <div class="mono" style="font-size:12px;word-break:break-all">${escapeHtml(id.fingerprint)}</div>
             <div class="mono" style="font-size:11px;color:var(--muted);word-break:break-all">${escapeHtml(relayLabel)}</div>
+            <div style="font-size:12px;color:var(--muted)">${id.account ? 'Account: @' + escapeHtml(id.account.username) + '. Sign in with it on any phone to get this identity and your chats back.' : 'Quick-start identity: only on this phone. To use one on several phones or after reinstalling, log out and sign in with an account.'}</div>
           `;
           const btns = document.createElement('div');
           btns.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:4px';
@@ -8426,6 +8446,10 @@
 
           client.onMessage = async (topic, payload) => {
             let obj = null; try { obj = JSON.parse(payload); } catch { return; }
+            if (topic.startsWith(`${MESH_PREFIX}/accounts/`)) {
+              if (topic.endsWith('/sync') && obj && obj.d) applyAccountSnapshot(obj);
+              return;
+            }
             if (topic.startsWith(`${MESH_PREFIX}/invites/`)) {
               if (client._inviteWaiters?.[topic]) client._inviteWaiters[topic](obj);
               return;
@@ -8575,6 +8599,7 @@
           state.pendingIdentity = null;
           safeStorage.set(IDENTITY_KEY, JSON.stringify(id));
           await connectBuiltinWssRelay(id);
+          startAccountSync();
           $('setupView').classList.add('hidden');
           $('appView').classList.remove('hidden');
           refreshOwnProfileUI();
@@ -8601,17 +8626,290 @@
       // Bindings
       $('setupSettingsBtn').onclick = () => openSettingsModal();
 
+      // ───────── Optional account: the same identity on any phone ─────────
+      // The keys are derived from username + password (PBKDF2), so signing in on a new phone rebuilds the
+      // SAME identity (same user id, same keys) with nothing stored on a server. The chat list is kept as an
+      // encrypted snapshot on the public relays so a fresh install gets its chats back too.
+      const P256 = (() => {
+        const p = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+        const n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+        const G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n, 1n];
+        const m = (x) => { const r = x % p; return r >= 0n ? r : r + p; };
+        const pow = (b, e) => { let r = 1n; b = m(b); while (e > 0n) { if (e & 1n) r = m(r * b); b = m(b * b); e >>= 1n; } return r; };
+        const dbl = (P) => {
+          const [X, Y, Z] = P;
+          if (Z === 0n || Y === 0n) return [1n, 1n, 0n];
+          const delta = m(Z * Z), gamma = m(Y * Y), beta = m(X * gamma);
+          const alpha = m(3n * m((X - delta) * (X + delta)));
+          const X3 = m(alpha * alpha - 8n * beta);
+          const Z3 = m((Y + Z) * (Y + Z) - gamma - delta);
+          const Y3 = m(alpha * (4n * beta - X3) - 8n * gamma * gamma);
+          return [X3, Y3, Z3];
+        };
+        const add = (P, Q) => {
+          if (P[2] === 0n) return Q;
+          if (Q[2] === 0n) return P;
+          const [X1, Y1, Z1] = P, [X2, Y2, Z2] = Q;
+          const Z1Z1 = m(Z1 * Z1), Z2Z2 = m(Z2 * Z2);
+          const U1 = m(X1 * Z2Z2), U2 = m(X2 * Z1Z1);
+          const S1 = m(Y1 * Z2 * Z2Z2), S2 = m(Y2 * Z1 * Z1Z1);
+          const H = m(U2 - U1), r = m(S2 - S1);
+          if (H === 0n) return r === 0n ? dbl(P) : [1n, 1n, 0n];
+          const HH = m(H * H), HHH = m(H * HH), V = m(U1 * HH);
+          const X3 = m(r * r - HHH - 2n * V);
+          const Y3 = m(r * (V - X3) - S1 * HHH);
+          const Z3 = m(Z1 * Z2 * H);
+          return [X3, Y3, Z3];
+        };
+        const mul = (k) => {
+          let R = [1n, 1n, 0n], Q = G;
+          while (k > 0n) { if (k & 1n) R = add(R, Q); Q = dbl(Q); k >>= 1n; }
+          const zi = pow(R[2], p - 2n), zi2 = m(zi * zi);
+          return [m(R[0] * zi2), m(R[1] * zi2 * zi)];
+        };
+        return { n, mul };
+      })();
+
+      const hex2 = (u8) => Array.from(u8, (x) => x.toString(16).padStart(2, '0')).join('');
+      const bigFromBytes = (u8) => BigInt('0x' + (hex2(u8) || '0'));
+      const b64url = (big) => b2b64(Uint8Array.from((big.toString(16).padStart(64, '0').match(/../g)).map((h) => parseInt(h, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const cleanUsername = (u) => String(u || '').trim().toLowerCase();
+
+      async function sha256Hex(str) {
+        return hex2(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str))));
+      }
+
+      async function deriveAccountIdentity(username, password, displayName) {
+        assertSubtleCrypto();
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+        const bits = new Uint8Array(await crypto.subtle.deriveBits(
+          { name: 'PBKDF2', hash: 'SHA-256', iterations: 300000, salt: new TextEncoder().encode('sotto-account-v1|' + username) }, base, 8 * 128));
+        const scalar = (slice) => (bigFromBytes(slice) % (P256.n - 1n)) + 1n;
+        const mk = (slice, usage) => {
+          const d = scalar(slice);
+          const [x, y] = P256.mul(d);
+          const pub = { kty: 'EC', crv: 'P-256', x: b64url(x), y: b64url(y), ext: true };
+          return {
+            pub: { ...pub, key_ops: usage === 'ecdh' ? [] : ['verify'] },
+            priv: { ...pub, d: b64url(d), key_ops: usage === 'ecdh' ? ['deriveKey'] : ['sign'] }
+          };
+        };
+        const ecdh = mk(bits.slice(0, 48), 'ecdh');
+        const ecdsa = mk(bits.slice(48, 96), 'ecdsa');
+        const fingerprint = await computeFingerprint(ecdh.pub, ecdsa.pub);
+        const userId = 'usr_' + (await sha256Hex('sotto-uid|' + ecdh.pub.x + ecdh.pub.y + ecdsa.pub.x + ecdsa.pub.y)).slice(0, 16);
+        return {
+          userId,
+          handle: username.replace(/[^a-z0-9_.-]/g, '').slice(0, 28),
+          displayName: (displayName || username).trim().slice(0, 48),
+          bio: '', status: 'Available', avatarUrl: '', avatarColor: '#1E293B',
+          ecdhPublicKey: ecdh.pub, ecdhPrivateKey: ecdh.priv, ecdsaPublicKey: ecdsa.pub, ecdsaPrivateKey: ecdsa.priv,
+          fingerprint, createdAt: Date.now(),
+          account: { username, sk: b2b64(bits.slice(96, 128)) }
+        };
+      }
+
+      const hintTopicFor = async (username) => `${MESH_PREFIX}/accounts/${(await sha256Hex('sotto-user|' + username)).slice(0, 32)}/hint`;
+      const syncTopicFor = (userId) => `${MESH_PREFIX}/accounts/${userId}/sync`;
+
+      // Before creating keys on this phone: if the username already exists on the relays under other keys,
+      // the password is wrong (or the name is taken).
+      async function verifyAccountHint(username, userId) {
+        let mesh = null;
+        try {
+          mesh = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_chk_' + Math.random().toString(36).slice(2, 8));
+          await mesh.connect(3500, 800);
+        } catch { return; } // offline: cannot check, carry on
+        const topic = await hintTopicFor(username);
+        let seen = null;
+        mesh.onMessage = (t, p) => { if (t === topic) { try { seen = JSON.parse(p).uid; } catch {} } };
+        mesh.subscribe(topic);
+        await new Promise((r) => setTimeout(r, 2200));
+        mesh.close();
+        if (seen && seen !== userId) throw new Error('That username already exists with a different password. Check the password, or choose another username.');
+      }
+
+      async function accountIdentityFromForm() {
+        const username = cleanUsername($('acctUser').value);
+        const pass = $('acctPass').value;
+        if (!/^[a-z0-9_.-]{3,28}$/.test(username)) throw new Error('Username: 3-28 letters, numbers, . _ -');
+        if (pass.length < 10) throw new Error('Password must be at least 10 characters. It is the only protection for your keys, so make it long.');
+        setSetupLabel('Deriving your keys…');
+        const id = await deriveAccountIdentity(username, pass, $('acctName').value);
+        setSetupLabel('Checking the account…');
+        await verifyAccountHint(username, id.userId);
+        return id;
+      }
+
+      let setupAccountMode = false;
+      function setSetupLabel(t) { const s = $('setupSubmit').querySelector('span'); if (s) s.textContent = t; }
+      function refreshSetupLabel() { setSetupLabel(setupAccountMode ? 'Sign in / create account' : 'Generate keys & enter'); }
+      function setSetupMode(acct) {
+        setupAccountMode = acct;
+        $('quickFields').classList.toggle('hidden', acct);
+        $('accountFields').classList.toggle('hidden', !acct);
+        $('setupName').required = !acct;
+        $('setupModeBtn').textContent = acct ? 'Quick start without an account' : 'Sign in with an account (use it on any phone)';
+        state.pendingIdentity = null;
+        clearSetupError();
+        refreshSetupLabel();
+      }
+
+      // ── encrypted chat-list snapshot ──
+      const ACCOUNT_SNAPSHOT_LIMIT = 110000; // characters; relays reject very large retained messages
+      let acctSyncTimer = null, acctLastHash = '', acctApplying = false;
+
+      async function accountKey() {
+        const sk = state.identity?.account?.sk;
+        if (!sk) return null;
+        return crypto.subtle.importKey('raw', b642b(sk), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+      }
+      async function gz(u8, dir) {
+        const Ctor = dir === 'in' ? window.CompressionStream : window.DecompressionStream;
+        if (typeof Ctor === 'undefined') return null;
+        const s = new Ctor('gzip');
+        const w = s.writable.getWriter();
+        w.write(u8); w.close();
+        return new Uint8Array(await new Response(s.readable).arrayBuffer());
+      }
+
+      function buildAccountSnapshot(withMessages, shrink) {
+        const uid = state.identity.userId;
+        const store = loadLocalStore();
+        const rooms = {};
+        for (const [id, r] of Object.entries(store.rooms || {})) if ((r.memberIds || []).includes(uid)) rooms[id] = r;
+        const need = new Set([uid]);
+        for (const r of Object.values(rooms)) for (const m of r.memberIds || []) need.add(m);
+        for (const id of Object.keys(store.contacts || {})) need.add(id);
+        const users = {};
+        for (const id of need) if (store.users?.[id]) users[id] = store.users[id];
+        const contacts = {};
+        for (const id of Object.keys(store.contacts || {})) contacts[id] = store.contacts[id];
+        const messages = {};
+        if (withMessages) {
+          for (const id of Object.keys(rooms)) {
+            const arr = (store.messages?.[id] || []).filter((m) => m.kind === 'text' && !m.deleted && (m.ciphertext || '').length < 4000).slice(-15);
+            if (arr.length) messages[id] = arr;
+          }
+        }
+        let snap = { v: 1, t: Date.now(), rooms, contacts, users, messages, deletedRooms: store.deletedRooms || {} };
+        if (shrink) {
+          // photos used as avatars can be large: drop oversized strings
+          snap = JSON.parse(JSON.stringify(snap, (k, v) => (typeof v === 'string' && v.length > 6000 ? '' : v)));
+        }
+        return snap;
+      }
+
+      async function sealSnapshot(snap) {
+        const key = await accountKey();
+        const raw = new TextEncoder().encode(JSON.stringify(snap));
+        let body = raw, c = '';
+        try { const z = await gz(raw, 'in'); if (z && z.length < raw.length) { body = z; c = 'gz'; } } catch {}
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, body));
+        return { v: 1, c, iv: b2b64(iv), d: b2b64(ct) };
+      }
+      async function openSnapshot(env) {
+        const key = await accountKey();
+        let body = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b642b(env.iv) }, key, b642b(env.d)));
+        if (env.c === 'gz') body = await gz(body, 'out');
+        return JSON.parse(new TextDecoder().decode(body));
+      }
+
+      async function publishAccountSnapshot() {
+        if (!state.identity?.account || state.transport !== 'mqtt' || !state.mqtt?.ws || acctApplying) return;
+        try {
+          let env = null;
+          for (const [withMsgs, shrink] of [[true, false], [false, false], [false, true]]) {
+            env = await sealSnapshot(buildAccountSnapshot(withMsgs, shrink));
+            if (env.d.length < ACCOUNT_SNAPSHOT_LIMIT) break;
+            env = null;
+          }
+          if (!env) return;
+          const h = await sha256Hex(env.d.length + ':' + (await accountSnapshotFingerprint()));
+          if (h === acctLastHash) return;
+          acctLastHash = h;
+          state.mqtt.publish(syncTopicFor(state.identity.userId), env, true);
+        } catch {}
+      }
+      // Cheap content fingerprint (ids + counts) so identical snapshots are not re-published.
+      async function accountSnapshotFingerprint() {
+        const s = loadLocalStore(), uid = state.identity.userId;
+        const parts = [];
+        for (const [id, r] of Object.entries(s.rooms || {})) if ((r.memberIds || []).includes(uid)) parts.push(id + ':' + (r.updatedAt || 0) + ':' + (s.messages?.[id]?.length || 0));
+        parts.push('c' + Object.keys(s.contacts || {}).length);
+        return parts.sort().join('|');
+      }
+      function scheduleAccountSync(delay = 45000) {
+        if (!state.identity?.account || acctSyncTimer) return;
+        acctSyncTimer = setTimeout(() => { acctSyncTimer = null; publishAccountSnapshot(); }, delay);
+      }
+
+      // Merge a snapshot from another phone (or an earlier install) into this phone, never overwriting newer local data.
+      async function applyAccountSnapshot(env) {
+        let snap;
+        try { snap = await openSnapshot(env); } catch { return; }
+        if (!snap || snap.v !== 1) return;
+        acctApplying = true;
+        try {
+          const uid = state.identity.userId;
+          const store = loadLocalStore();
+          let changed = false;
+          for (const [id, r] of Object.entries(snap.rooms || {})) {
+            if (!r || !Array.isArray(r.memberIds) || !r.memberIds.includes(uid)) continue;
+            const gone = store.deletedRooms?.[id] || (snap.deletedRooms || {})[id] || 0;
+            if (gone && gone >= (r.updatedAt || 0)) continue;
+            const cur = store.rooms[id];
+            if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) { store.rooms[id] = r; changed = true; }
+          }
+          for (const [id, u] of Object.entries(snap.users || {})) if (u && !store.users[id]) { store.users[id] = u; changed = true; }
+          for (const [id, u] of Object.entries(snap.contacts || {})) if (u && !store.contacts[id]) { store.contacts[id] = u; changed = true; }
+          for (const [rid, arr] of Object.entries(snap.messages || {})) {
+            if (!store.rooms[rid]) continue;
+            const have = new Set((store.messages[rid] || []).map((m) => m.id));
+            const add = (arr || []).filter((m) => m && m.id && !have.has(m.id));
+            if (add.length) { store.messages[rid] = [...(store.messages[rid] || []), ...add].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)); changed = true; }
+          }
+          if (!changed) return;
+          saveLocalStore(store);
+          for (const u of Object.values(store.users)) state.meshUsers.set(u.id, u);
+          const mine = Object.values(store.rooms).filter((r) => (r.memberIds || []).includes(uid)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          state.rooms = mine.map(hydrateMeshRoom);
+          for (const r of state.rooms) {
+            if (!((r.memberIds || []).length === 1 && r.memberIds[0] === uid)) state.mqtt?.subscribe(`${MESH_PREFIX}/rooms/${r.id}/+`);
+          }
+          renderRooms();
+          if (state.activeRoomId && state.rooms.some((r) => r.id === state.activeRoomId)) { try { renderMessages(true); } catch {} }
+          showNotice('Account synced: your chats were restored.');
+          scheduleAccountSync(8000);
+        } finally { acctApplying = false; }
+      }
+
+      async function startAccountSync() {
+        const acc = state.identity?.account;
+        if (!acc || state.transport !== 'mqtt' || !state.mqtt) return;
+        state.mqtt.subscribe(syncTopicFor(state.identity.userId));
+        state.mqtt.publish(await hintTopicFor(acc.username), { uid: state.identity.userId }, true);
+        scheduleAccountSync(6000); // let a snapshot from another phone arrive first, then publish ours
+      }
+
       async function handleSetupSubmit() {
         clearSetupError();
         $('setupSubmit').disabled = true;
+        let haveKeys = false; // keys exist, so a connection error can offer "continue offline"
         try {
-          const id = state.pendingIdentity || await generateIdentity($('setupName').value, $('setupHandle').value, $('setupBio').value);
+          const id = state.pendingIdentity || (setupAccountMode
+            ? await accountIdentityFromForm()
+            : await generateIdentity($('setupName').value, $('setupHandle').value, $('setupBio').value));
           state.pendingIdentity = id;
+          haveKeys = true;
           await bootSession(id);
         } catch (err) {
-          showSetupError(err.message || 'Unable to connect to built-in relay.', true);
-        } finally { $('setupSubmit').disabled = false; }
+          if (haveKeys) state.pendingIdentity = state.pendingIdentity || state.identity || null;
+          showSetupError(err.message || 'Unable to connect to built-in relay.', haveKeys);
+        } finally { $('setupSubmit').disabled = false; refreshSetupLabel(); }
       }
+      $('setupModeBtn').onclick = () => setSetupMode(!setupAccountMode);
 
       $('setupForm').onsubmit = (e) => { e.preventDefault(); handleSetupSubmit(); };
       $('retryConnectBtn').onclick = () => handleSetupSubmit();

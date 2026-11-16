@@ -113,3 +113,7 @@ Keep a private copy of the keystore. Never commit it: whoever has it can publish
 ## Message yourself
 
 **Notes** (sidebar) or New chat > "Message yourself" opens a private chat that only exists on your phone: nothing about it is sent to a relay.
+
+## Optional account (same identity on any phone)
+
+On the start screen choose **Sign in with an account**. Your keys are derived from username + password, so signing in on a new phone (or after reinstalling) gives the same identity, and an encrypted snapshot of your chat list (plus the latest text messages) is restored from the relays. Quick start (no account) still works and stays on one phone. There is no password reset, and a long password matters: it is the only protection for the account keys.
