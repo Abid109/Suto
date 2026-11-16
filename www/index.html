@@ -7083,9 +7083,23 @@
           setBusy(false);
         };
 
+        function applyLatest(build, url, size) {
+          if (build <= (cur.versionCode || 0)) {
+            showCheck('You are on the latest version (' + (cur.versionName || 'build ' + build) + ').');
+            return;
+          }
+          found = { build, url, size };
+          msg.textContent = 'Version 4.0.' + build + ' is available' + (size ? ' (' + (size / 1048576).toFixed(1) + ' MB)' : '') + '. You have ' + (cur.versionName || 'an older build') + '.' + reassure;
+          btn.textContent = 'Download and install';
+          btn.onclick = startDownload;
+          setBusy(false);
+        }
+
         async function check() {
           setBusy(true);
           msg.textContent = 'Checking…';
+          // The Android app checks natively: GitHub's anonymous API answers 403 once an IP is rate limited.
+          if (native && typeof native.check === 'function') { native.check(); return; }
           try {
             const r = await fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/tags/latest', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
             if (r.status === 404) { showCheck('No published release was found. The project repository must be public for updates to work.'); return; }
@@ -7098,11 +7112,7 @@
               showCheck('You are on the latest version (' + (cur.versionName || 'build ' + build) + ').');
               return;
             }
-            found = { build, url: asset.browser_download_url, size: asset.size };
-            msg.textContent = 'Version 4.0.' + build + ' is available' + (asset.size ? ' (' + (asset.size / 1048576).toFixed(1) + ' MB)' : '') + '. You have ' + (cur.versionName || 'an older build') + '.' + reassure;
-            btn.textContent = 'Download and install';
-            btn.onclick = startDownload;
-            setBusy(false);
+            applyLatest(build, asset.browser_download_url, asset.size);
           } catch (e) {
             showCheck('Could not check for updates: ' + (e.message || e));
           }
@@ -7125,7 +7135,9 @@
 
         window.__sottoUpd = (m) => {
           if (!m) return;
-          if (m.type === 'progress') { bar.style.display = ''; fill.style.width = m.pct + '%'; msg.textContent = 'Downloading… ' + m.pct + '%'; }
+          if (m.type === 'latest') applyLatest(m.build, m.url, m.size);
+          else if (m.type === 'checkerror') showCheck(m.msg);
+          else if (m.type === 'progress') { bar.style.display = ''; fill.style.width = m.pct + '%'; msg.textContent = 'Downloading… ' + m.pct + '%'; }
           else if (m.type === 'ready') { fill.style.width = '100%'; msg.textContent = 'Downloaded. Android will ask you to confirm the install.'; btn.textContent = 'Install'; btn.onclick = () => native.install(); setBusy(false); native.install(); }
           else if (m.type === 'needperm') { msg.textContent = m.msg; btn.textContent = 'Install'; btn.onclick = () => native.install(); setBusy(false); }
           else if (m.type === 'installing') { msg.textContent = 'Confirm the install in the Android dialog. Sotto restarts with all your data.'; setBusy(false); }

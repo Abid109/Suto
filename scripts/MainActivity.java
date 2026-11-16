@@ -545,6 +545,74 @@ public class MainActivity extends BridgeActivity {
       }
     }
 
+    /**
+     * Looks up the newest build off the page's thread. GitHub's API refuses anonymous callers (HTTP 403)
+     * once an IP address has used its small hourly allowance, which happens easily on mobile networks, so
+     * when the API says no we read the public release page instead, which has no such limit.
+     */
+    @JavascriptInterface
+    public void check() {
+      new Thread(() -> {
+        try {
+          String repo = UPDATE_URL_PREFIX.replace("https://github.com/", "").replace("/releases/download/", "");
+          int build = 0;
+          String url = UPDATE_URL_PREFIX + "latest/sotto-debug.apk";
+          long size = 0;
+          String body = fetchText("https://api.github.com/repos/" + repo + "/releases/tags/latest", "application/vnd.github+json");
+          if (body != null) {
+            JSONObject rel = new JSONObject(body);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(rel.optString("body"));
+            if (m.find()) build = Integer.parseInt(m.group(1));
+            JSONArray assets = rel.optJSONArray("assets");
+            for (int i = 0; assets != null && i < assets.length(); i++) {
+              JSONObject as = assets.getJSONObject(i);
+              if (as.optString("name").endsWith(".apk")) { url = as.optString("browser_download_url", url); size = as.optLong("size"); break; }
+            }
+          } else {
+            String page = fetchText("https://github.com/" + repo + "/releases/tag/latest", "text/html");
+            if (page != null) {
+              java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(page);
+              if (m.find()) build = Integer.parseInt(m.group(1));
+            }
+          }
+          if (build <= 0) { emitUpdate("checkerror", "Could not read the latest release from GitHub. Check your connection and try again.", 0); return; }
+          JSONObject o = new JSONObject();
+          o.put("type", "latest");
+          o.put("build", build);
+          o.put("url", url);
+          o.put("size", size);
+          emitUpdate(o);
+        } catch (Exception e) {
+          emitUpdate("checkerror", "Could not check for updates: " + e.getMessage(), 0);
+        }
+      }).start();
+    }
+
+    /** GET a URL as text, or null if the server did not answer 200. */
+    private String fetchText(String address, String accept) {
+      HttpURLConnection c = null;
+      try {
+        c = (HttpURLConnection) new URL(address).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("Accept", accept);
+        c.setRequestProperty("User-Agent", "Sotto-Android-Updater");
+        if (c.getResponseCode() != 200) return null;
+        try (InputStream in = c.getInputStream()) {
+          java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+          byte[] buf = new byte[16 * 1024];
+          int n;
+          while ((n = in.read(buf)) > 0 && bo.size() < 4 * 1024 * 1024) bo.write(buf, 0, n);
+          return bo.toString("UTF-8");
+        }
+      } catch (Exception e) {
+        return null;
+      } finally {
+        if (c != null) c.disconnect();
+      }
+    }
+
     @JavascriptInterface
     public void download(final String url) {
       if (url == null || !url.startsWith(UPDATE_URL_PREFIX)) { emitUpdate("error", "Unexpected update address", 0); return; }
