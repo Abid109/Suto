@@ -96,3 +96,20 @@ This only works when every build is signed with the **same key**. Add two reposi
 | `SIGNING_PASSWORD` | the keystore password (key alias is `sotto`) |
 
 Keep a private copy of the keystore. Never commit it: whoever has it can publish updates that install over your app. The repository must stay public so the app can read the releases. The first build signed with this key needs one uninstall/reinstall (export your key backup first); every update after that keeps your data.
+
+## Notifications (Android app)
+
+- **Heads-up alerts** (with sound and vibration, not silent) for new messages and incoming calls, using the Sotto logo.
+  Messages can be **replied to** and **marked as read** straight from the notification; calls can be **answered or declined**
+  from it too. "Seen" is sent to the sender when you mark as read or reply.
+- **Background connection:** a small foreground service ("Sotto is connected") keeps the app alive so alerts arrive with the
+  app on the home screen. Turn it off in Settings > Notifications.
+- On first launch the app asks for notification permission (Android 13+) and to be **exempt from battery optimisation**.
+  Both can be changed later in Settings > Notifications.
+- Limits: there is no push server, so alerts need the app process to be alive. Swiping Sotto away from the recent-apps list
+  (or a phone maker's aggressive "app killer") stops alerts until the app is opened again. A reply typed while the app is
+  not running is sent when you next open Sotto.
+
+## Message yourself
+
+**Notes** (sidebar) or New chat > "Message yourself" opens a private chat that only exists on your phone: nothing about it is sent to a relay.
