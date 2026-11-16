@@ -14,6 +14,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
@@ -23,6 +24,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
@@ -52,6 +55,7 @@ public class MainActivity extends BridgeActivity {
   private static final int REQ_MEDIA = 7001;
   private PermissionRequest pending;
   private boolean bridgeChecked = false;
+  private int lastKb = -1;
 
   // Chunked transfer state (one download at a time).
   private File tmpFile;
@@ -93,6 +97,21 @@ public class MainActivity extends BridgeActivity {
 
     webView.addJavascriptInterface(new DownloadBridge(), "SottoAndroid");
     webView.addJavascriptInterface(new UpdateBridge(), "SottoUpdate");
+
+    // Some phones let the keyboard cover the WebView instead of resizing it, which hides the message
+    // box. Tell the page how tall the keyboard is so it can shrink its own layout.
+    final View decor = getWindow().getDecorView();
+    decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+      WindowInsetsCompat in = ViewCompat.getRootWindowInsets(decor);
+      if (in == null) return;
+      int ime = in.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+      int nav = in.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+      int kb = Math.max(0, ime - nav);
+      if (kb == lastKb) return;
+      lastKb = kb;
+      float d = getResources().getDisplayMetrics().density;
+      getBridge().getWebView().evaluateJavascript("window.__sottoKb&&window.__sottoKb(" + Math.round(kb / d) + ")", null);
+    });
 
     // Back button / gesture: let the web app step back (close sheet, leave chat, ...) first.
     // Only when it has nothing to close do we send the app to the background.

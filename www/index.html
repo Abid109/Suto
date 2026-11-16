@@ -8441,9 +8441,19 @@
         el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden';
       }
 
+      // Keyboard height reported by the Android shell (CSS px). Needed on phones where the keyboard
+      // covers the WebView instead of shrinking it. min() keeps it correct when the view did shrink.
+      let nativeKb = 0;
+      let fullViewH = window.innerHeight;
+      window.__sottoKb = (px) => { nativeKb = Math.max(0, Number(px) || 0); syncViewportMetrics(); };
+
       function syncViewportMetrics() {
         const vv = window.visualViewport;
-        const h = vv ? vv.height : window.innerHeight;
+        let h = vv ? vv.height : window.innerHeight;
+        // While typing the view may already be shrunk by the keyboard, so do not take that as the full height.
+        const typing = /^(INPUT|TEXTAREA)$/.test((document.activeElement && document.activeElement.tagName) || '');
+        fullViewH = typing ? Math.max(fullViewH, h) : Math.max(window.innerHeight, h);
+        if (nativeKb && fullViewH) h = Math.min(h, fullViewH - nativeKb);
         const top = vv ? vv.offsetTop : 0;
         document.documentElement.style.setProperty('--vvh', `${Math.round(h)}px`);
         document.documentElement.style.setProperty('--vvt', `${Math.max(0, Math.round(top))}px`);
