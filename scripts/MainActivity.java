@@ -108,6 +108,7 @@ public class MainActivity extends BridgeActivity {
     webView.addJavascriptInterface(new DownloadBridge(), "SottoAndroid");
     webView.addJavascriptInterface(new UpdateBridge(), "SottoUpdate");
     webView.addJavascriptInterface(new NotifyBridge(), "SottoNotify");
+    webView.addJavascriptInterface(new LinkBridge(), "SottoLink");
     live = new WeakReference<>(this);
     SottoNotifier.ensureChannels(this);
     handleNotificationIntent(getIntent());
@@ -301,6 +302,72 @@ public class MainActivity extends BridgeActivity {
   }
 
   /** Exposed to the web app as window.SottoNotify. JavaScript calls arrive on a background thread. */
+  // Link previews: fetched natively (a WebView cannot read other sites because of CORS). Only the sender calls this,
+  // so the people receiving a message never contact the linked site.
+  private class LinkBridge {
+    private String meta(String html, String key) {
+      java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+        "<meta[^>]+(?:property|name)=[\"']" + key + "[\"'][^>]*content=[\"']([^\"']*)[\"']",
+        java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+      if (m.find()) return m.group(1);
+      m = java.util.regex.Pattern.compile(
+        "<meta[^>]+content=[\"']([^\"']*)[\"'][^>]*(?:property|name)=[\"']" + key + "[\"']",
+        java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+      return m.find() ? m.group(1) : "";
+    }
+    private String unescape(String s) {
+      return s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">").trim();
+    }
+    @JavascriptInterface
+    public void preview(final String url, final String id) {
+      new Thread(() -> {
+        JSONObject out = new JSONObject();
+        try {
+          out.put("url", url);
+          HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+          c.setConnectTimeout(4000);
+          c.setReadTimeout(4000);
+          c.setInstanceFollowRedirects(true);
+          c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+          c.setRequestProperty("Accept", "text/html");
+          String ct = c.getContentType();
+          if (c.getResponseCode() < 400 && ct != null && ct.toLowerCase().contains("html")) {
+            InputStream in = c.getInputStream();
+            byte[] buf = new byte[65536];
+            int n = 0, r;
+            while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) n += r;
+            in.close();
+            String html = new String(buf, 0, n, "UTF-8");
+            String title = meta(html, "og:title");
+            if (title.isEmpty()) {
+              java.util.regex.Matcher t = java.util.regex.Pattern.compile("<title[^>]*>([^<]*)</title>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+              if (t.find()) title = t.group(1);
+            }
+            String desc = meta(html, "og:description");
+            if (desc.isEmpty()) desc = meta(html, "description");
+            String site = meta(html, "og:site_name");
+            out.put("title", unescape(title));
+            out.put("desc", unescape(desc));
+            out.put("site", unescape(site));
+          }
+          c.disconnect();
+        } catch (Exception ignored) { }
+        final String js = "window.__sottoLinkRes&&window.__sottoLinkRes(" + JSONObject.quote(id) + "," + JSONObject.quote(out.toString()) + ")";
+        runOnUiThread(() -> { try { getBridge().getWebView().evaluateJavascript(js, null); } catch (Exception ignored) { } });
+      }).start();
+    }
+    @JavascriptInterface
+    public void open(final String url) {
+      runOnUiThread(() -> {
+        try {
+          Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+          startActivity(i);
+        } catch (Exception ignored) { }
+      });
+    }
+  }
+
   private class NotifyBridge {
     @JavascriptInterface
     public void showMessage(String json) {

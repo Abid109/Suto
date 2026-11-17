@@ -1045,6 +1045,32 @@
       border-radius: 8px;
     }
 
+    /* Links, link cards, edited tag */
+    .msg-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; -webkit-user-select: text; user-select: text; }
+    .link-card { display: block; margin-top: 6px; border-radius: 10px; border: 1px solid rgba(127,127,127,0.3); background: rgba(127,127,127,0.12); padding: 8px 10px; text-decoration: none; color: inherit; max-width: 260px; text-align: left; }
+    .link-card .lc-site { font-size: 11px; opacity: .7; text-transform: lowercase; }
+    .link-card .lc-title { font-size: 13px; font-weight: 600; line-height: 1.3; margin-top: 1px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .link-card .lc-desc { font-size: 12px; opacity: .8; line-height: 1.35; margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .msg-edited { font-size: 10.5px; opacity: .65; margin-left: 6px; font-style: italic; }
+    /* Swipe to reply */
+    .msg-wrap { touch-action: pan-y; }
+    .msg-wrap.swiping .msg-bubble { transition: none; }
+    .msg-wrap .swipe-ico { position: absolute; right: 6px; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; background: rgba(127,127,127,0.3); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; }
+    .msg-wrap.swiping { position: relative; }
+    .msg-wrap.snap { transition: transform .18s ease; }
+    /* Upload progress */
+    .msg-prog { margin-top: 6px; display: flex; align-items: center; gap: 8px; font-size: 11px; min-width: 180px; }
+    .msg-prog-track { flex: 1; height: 5px; border-radius: 3px; background: rgba(127,127,127,0.3); overflow: hidden; }
+    .msg-prog-fill { height: 100%; width: 0; background: currentColor; transition: width .15s linear; }
+    /* Blocked bar */
+    .blocked-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+    /* Zoomable lightbox */
+    .lightbox-body { overflow: hidden; touch-action: none; position: relative; }
+    .lightbox-body img, .lightbox-body video { transform-origin: 50% 50%; will-change: transform; -webkit-user-drag: none; user-select: none; touch-action: none; }
+    .lightbox-body video { max-width: 100%; max-height: 100%; border-radius: 8px; background: #000; }
+    .lb-zoom { position: absolute; right: 14px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 2; }
+    .lb-zoom button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.5); color: #FAFAFA; font-size: 20px; line-height: 1; }
+
     /* Voice Player */
     .voice-player { display: flex; align-items: center; gap: 10px; min-width: 210px; }
     .voice-play-btn {
@@ -1911,6 +1937,7 @@
               <svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
           </div>
+          <div id="blockedBar" class="blocked-bar hidden"><span id="blockedBarText">You blocked this contact.</span><button id="blockedBarBtn" class="btn-outline" style="height:34px" type="button">Unblock</button></div>
           <div id="textComposer" class="composer-row">
             <button id="attachBtn" class="composer-btn ghost" type="button" aria-label="Share photo, video, or file" title="Attach photo, video, or file">
               <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
@@ -1955,6 +1982,11 @@
     </div>
     <div id="lightboxBody" class="lightbox-body">
       <img id="lightboxImg" alt="Shared photo" />
+      <video id="lightboxVideo" class="hidden" controls playsinline></video>
+      <div class="lb-zoom">
+        <button id="lbZoomIn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+        <button id="lbZoomOut" type="button" aria-label="Zoom out" title="Zoom out">&minus;</button>
+      </div>
     </div>
   </div>
 
@@ -2114,7 +2146,9 @@
         shareTyping: true,
         homeWallpaper: 'none', // 'none' | 'w01'..'w14'
         perfMode: 'auto', // 'auto' | 'lite' | 'full'
-        hiddenPresenceUsers: {}
+        hiddenPresenceUsers: {},
+        blockedUsers: {}, // userId -> { name, ts }
+        linkPreviews: true
       };
 
       const ICON_PLAY = '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon></svg>';
@@ -2152,19 +2186,21 @@
             return {
               ...DEFAULT_SETTINGS,
               ...parsed,
-              hiddenPresenceUsers: (parsed.hiddenPresenceUsers && typeof parsed.hiddenPresenceUsers === 'object') ? parsed.hiddenPresenceUsers : {}
+              hiddenPresenceUsers: (parsed.hiddenPresenceUsers && typeof parsed.hiddenPresenceUsers === 'object') ? parsed.hiddenPresenceUsers : {},
+              blockedUsers: (parsed.blockedUsers && typeof parsed.blockedUsers === 'object') ? parsed.blockedUsers : {}
             };
           }
         } catch {}
         const legacyTheme = safeStorage.get(THEME_KEY);
-        return { ...DEFAULT_SETTINGS, themeMode: legacyTheme === 'dark' ? 'dark' : legacyTheme === 'light' ? 'light' : 'system', hiddenPresenceUsers: {} };
+        return { ...DEFAULT_SETTINGS, themeMode: legacyTheme === 'dark' ? 'dark' : legacyTheme === 'light' ? 'light' : 'system', hiddenPresenceUsers: {}, blockedUsers: {} };
       }
 
       function saveSettings(next) {
         state.settings = {
           ...DEFAULT_SETTINGS,
           ...next,
-          hiddenPresenceUsers: (next?.hiddenPresenceUsers && typeof next.hiddenPresenceUsers === 'object') ? next.hiddenPresenceUsers : {}
+          hiddenPresenceUsers: (next?.hiddenPresenceUsers && typeof next.hiddenPresenceUsers === 'object') ? next.hiddenPresenceUsers : {},
+          blockedUsers: (next?.blockedUsers && typeof next.blockedUsers === 'object') ? next.blockedUsers : {}
         };
         safeStorage.set(SETTINGS_KEY, JSON.stringify(state.settings));
         applyAllPreferences();
@@ -3446,12 +3482,16 @@
           }
           let text = new TextDecoder().decode(bytes);
           let replyTo = msg.replyTo || null;
+          let link = null;
           try {
             const j = JSON.parse(text);
             if (typeof j.text === 'string') text = j.text;
             if (j.replyTo && typeof j.replyTo === 'object') replyTo = j.replyTo;
+            if (j.link && typeof j.link === 'object' && /^https?:\/\//i.test(String(j.link.url || ''))) {
+              link = { url: String(j.link.url).slice(0, 2000), site: String(j.link.site || '').slice(0, 60), title: String(j.link.title || '').slice(0, 140), desc: String(j.link.desc || '').slice(0, 220) };
+            }
           } catch {}
-          return { ...msg, text, replyTo, verified };
+          return { ...msg, text, replyTo, link, verified };
         } catch {
           return { ...msg, decryptError: 'Unable to decrypt message.' };
         }
@@ -3476,7 +3516,7 @@
       }
 
       function isUserStatusDisabled(userId) {
-        return Boolean(userId && state.settings.hiddenPresenceUsers?.[userId]);
+        return Boolean(userId && (state.settings.hiddenPresenceUsers?.[userId] || state.settings.blockedUsers?.[userId]));
       }
 
       function isOnlineStatusEnabledForUser(userId) {
@@ -3975,9 +4015,14 @@
       }
 
       async function ingestIncomingMessage(m, isHistory = false) {
-        if (!m || !m.id || state.seenMsgIds.has(m.id)) return;
+        if (!m || !m.id) return;
+        if (state.seenMsgIds.has(m.id)) {
+          if (m.editedAt) await applyIncomingEdit({ roomId: m.roomId, msgId: m.id, senderId: m.senderId, iv: m.iv, ciphertext: m.ciphertext, signature: m.signature, editedAt: m.editedAt });
+          return;
+        }
         const room = state.rooms.find(r => r.id === m.roomId);
         if (!room) return;
+        if (isBlocked(m.senderId)) { state.seenMsgIds.add(m.id); return; }
         const store = loadLocalStore();
         const delScope = state.deletedByRoom[m.roomId]?.[m.id] || store.deletedIds?.[m.roomId]?.[m.id];
         if (delScope === 'me') return;
@@ -4028,6 +4073,7 @@
       }
 
       function updateThreadHeader(room) {
+        syncBlockedUI(room);
         const title = roomName(room);
         const other = room.type === 'dm' ? getOtherMember(room) : null;
         $('threadTitle').textContent = title;
@@ -4593,7 +4639,7 @@
             ingestIncomingMessage(m, true);
             return true;
           }
-          if (payload.type === 'message:react' || payload.type === 'message:delete') {
+          if (payload.type === 'message:react' || payload.type === 'message:delete' || payload.type === 'message:edit') {
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/msg`, payload, false);
             return true;
           }
@@ -4679,8 +4725,13 @@
         return false;
       }
 
+      const BLOCK_DROP_TYPES = new Set(['presence:update', 'typing:update', 'message:react', 'message:new', 'message:edit', 'call:incoming']);
       async function handleRelayEvent(d) {
         if (!d || !d.type) return;
+        if (state.identity && BLOCK_DROP_TYPES.has(d.type)) {
+          const from = d.senderId || d.userId || d.fromUserId || d.caller?.id || d.message?.senderId || d.user?.id;
+          if (from && isBlocked(from)) return;
+        }
         if (d.type === 'presence:update') {
           applyIncomingPresence(d);
         } else if (d.type === 'contact:profile_update' && d.user) {
@@ -4746,6 +4797,8 @@
           applyIncomingReaction(d);
         } else if (d.type === 'message:delete') {
           applyIncomingDelete(d);
+        } else if (d.type === 'message:edit') {
+          await applyIncomingEdit(d);
         } else if (d.type === 'call:incoming') {
           if (d.caller?.id === state.identity.userId) return;
           state.activeCalls[d.call.roomId] = d.call;
@@ -4932,6 +4985,228 @@
 
       const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
+
+      // ───────── Block / unblock ─────────
+      function isBlocked(uid) { return Boolean(uid && uid !== state.identity?.userId && state.settings.blockedUsers?.[uid]); }
+      function setBlocked(uid, on, name) {
+        if (!uid || uid === state.identity?.userId) return;
+        const map = { ...(state.settings.blockedUsers || {}) };
+        if (on) map[uid] = { name: name || map[uid]?.name || 'Contact', ts: Date.now() }; else delete map[uid];
+        saveSettings({ ...state.settings, blockedUsers: map });
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (room) { syncBlockedUI(room); renderMessages(true); }
+        renderRooms();
+        if (state.identity && state.settings.showOnlineStatus && state.settings.shareOnlineStatus) { try { broadcastPresence(true, true); } catch {} }
+      }
+      function dmBlockedUser(room) {
+        if (!room || room.type !== 'dm') return null;
+        const o = getOtherMember(room);
+        return o && isBlocked(o.id) ? o : null;
+      }
+      function syncBlockedUI(room) {
+        const bar = $('blockedBar'); if (!bar) return;
+        const o = dmBlockedUser(room);
+        if (o) {
+          $('blockedBarText').textContent = `You blocked ${o.displayName || 'this contact'}. Unblock to send messages.`;
+          bar.classList.remove('hidden');
+          $('textComposer').classList.add('hidden');
+          $('replyBar').classList.add('hidden');
+        } else {
+          bar.classList.add('hidden');
+          if (!state.recorder) $('textComposer').classList.remove('hidden');
+        }
+      }
+      function guardBlocked(room) {
+        if (dmBlockedUser(room)) { showNotice('You blocked this contact. Unblock to continue.'); return true; }
+        return false;
+      }
+
+      // ───────── Links + previews ─────────
+      const URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]}])/gi;
+      function normUrl(u) { return /^https?:\/\//i.test(u) ? u : 'https://' + u; }
+      function firstUrl(text) { URL_RE.lastIndex = 0; const m = URL_RE.exec(text || ''); return m ? normUrl(m[1]) : null; }
+      function openLink(url) {
+        try { if (window.SottoLink && window.SottoLink.open) { window.SottoLink.open(url); return; } } catch {}
+        window.open(url, '_blank', 'noopener');
+      }
+      function renderTextWithLinks(el, text) {
+        text = String(text || '');
+        let last = 0, m; URL_RE.lastIndex = 0;
+        while ((m = URL_RE.exec(text))) {
+          if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+          const url = normUrl(m[1]);
+          const a = document.createElement('a');
+          a.className = 'msg-link'; a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          a.textContent = m[1];
+          a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openLink(url); };
+          el.appendChild(a);
+          last = m.index + m[0].length;
+        }
+        if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+      }
+      function buildLinkCard(lk) {
+        const a = document.createElement('a');
+        a.className = 'link-card'; a.href = lk.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        let host = ''; try { host = new URL(lk.url).hostname.replace(/^www\./, ''); } catch {}
+        const site = document.createElement('div'); site.className = 'lc-site'; site.textContent = lk.site || host;
+        a.appendChild(site);
+        if (lk.title) { const t = document.createElement('div'); t.className = 'lc-title'; t.textContent = lk.title; a.appendChild(t); }
+        if (lk.desc) { const d = document.createElement('div'); d.className = 'lc-desc'; d.textContent = lk.desc; a.appendChild(d); }
+        a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openLink(lk.url); };
+        return a;
+      }
+      const linkWait = {};
+      window.__sottoLinkRes = (id, json) => { const f = linkWait[id]; if (f) { delete linkWait[id]; try { f(JSON.parse(json)); } catch { f(null); } } };
+      // Only the sender looks the page up, so receivers never contact the linked site.
+      function fetchLinkPreview(url) {
+        return new Promise((resolve) => {
+          let host = ''; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { return resolve(null); }
+          const base = { url, site: host };
+          if (state.settings.linkPreviews === false) return resolve(null);
+          const bridge = window.SottoLink;
+          if (!bridge || !bridge.preview) return resolve(base);
+          const id = 'lk' + Math.random().toString(36).slice(2, 9);
+          const timer = setTimeout(() => { delete linkWait[id]; resolve(base); }, 3500);
+          linkWait[id] = (r) => {
+            clearTimeout(timer);
+            if (!r) return resolve(base);
+            resolve({ url, site: (r.site || host).slice(0, 60), title: (r.title || '').slice(0, 140), desc: (r.desc || '').slice(0, 220) });
+          };
+          try { bridge.preview(url, id); } catch { clearTimeout(timer); delete linkWait[id]; resolve(base); }
+        });
+      }
+
+      // ───────── Edit sent messages (20 minutes) ─────────
+      const EDIT_WINDOW_MS = 20 * 60 * 1000;
+      function canEditMsg(m) {
+        return Boolean(m && !m.deleted && !m.decryptError && m.kind === 'text' && m.senderId === state.identity?.userId && Date.now() - (m.createdAt || 0) < EDIT_WINDOW_MS);
+      }
+      function startEdit(m, room) {
+        if (!canEditMsg(m)) return showNotice('You can only edit a message within 20 minutes of sending it.');
+        state.replyTo = null;
+        state.editing = { id: m.id, roomId: room.id };
+        $('replyBarAuthor').textContent = 'Editing message';
+        $('replyBarText').textContent = (m.text || '').slice(0, 120);
+        $('replyBar').classList.remove('hidden');
+        const inp = $('msgInput');
+        inp.value = m.text || '';
+        resizeMsgInput();
+        inp.focus({ preventScroll: true });
+      }
+      async function submitEdit(text) {
+        const ed = state.editing;
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!ed || !room || room.id !== ed.roomId) { clearReplyTarget(); return; }
+        const raw = (state.rawMessages[room.id] || []).find(x => x.id === ed.id);
+        const dec = (state.messagesByRoom[room.id] || []).find(x => x.id === ed.id);
+        if (!raw || !dec || !canEditMsg(dec)) { clearReplyTarget(); $('msgInput').value = ''; resizeMsgInput(); return showNotice('The 20 minute edit window has ended.'); }
+        if (text === dec.text) { clearReplyTarget(); $('msgInput').value = ''; resizeMsgInput(); return; }
+        const k = await getRoomKey(room, raw.keyVersion);
+        if (!k) return showNotice('Waiting for room encryption key.');
+        try {
+          const aad = `${room.id}:${state.identity.userId}:${raw.keyVersion}`;
+          const payload = { text };
+          if (dec.replyTo) payload.replyTo = dec.replyTo;
+          const lk = await fetchLinkPreview(firstUrl(text) || '').catch(() => null);
+          if (lk && firstUrl(text)) payload.link = lk;
+          const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify(payload)), aad, state.identity.ecdsaPrivateKey);
+          const evt = { type: 'message:edit', roomId: room.id, msgId: raw.id, senderId: state.identity.userId, keyVersion: raw.keyVersion, ...enc, editedAt: Date.now() };
+          await applyIncomingEdit(evt);
+          if (localOnly(room.id)) { try { localBus?.postMessage(evt); } catch {} }
+          else if (!sendSignal(evt)) { showNotice('Relay disconnected. Edit saved on this device only.'); reconnectRelay(state.identity); }
+          const inp = $('msgInput'); inp.value = '';
+          clearReplyTarget(); resizeMsgInput(); stopTyping();
+          showNotice('Message edited');
+        } catch (err) { showNotice(err.message || 'Could not edit message.'); }
+      }
+      async function applyIncomingEdit(d) {
+        if (!d || !d.roomId || !d.msgId || !d.iv || !d.ciphertext) return;
+        const room = state.rooms.find(r => r.id === d.roomId);
+        if (!room) return;
+        const store = loadLocalStore();
+        const list = state.rawMessages[d.roomId] || store.messages[d.roomId] || [];
+        const raw = list.find(x => x.id === d.msgId);
+        if (!raw || raw.deleted || raw.kind !== 'text' || raw.senderId !== d.senderId) return;
+        if (!(d.editedAt > (raw.editedAt || 0))) return;
+        if (d.editedAt - (raw.createdAt || 0) > EDIT_WINDOW_MS + 90000) return; // edit window (+ clock skew)
+        const mine = d.senderId === state.identity.userId;
+        if (!mine && isBlocked(d.senderId)) return;
+        const next = { ...raw, iv: d.iv, ciphertext: d.ciphertext, signature: d.signature, editedAt: d.editedAt };
+        if (!mine) {
+          const k = await getRoomKey(room, raw.keyVersion);
+          const sender = (room.members || []).find(u => u.id === raw.senderId) || state.meshUsers.get(raw.senderId);
+          if (!k || !sender?.ecdsaPublicKey) return;
+          try {
+            const r = await decryptPayload(k, d.iv, d.ciphertext, `${raw.roomId}:${raw.senderId}:${raw.keyVersion}`, d.signature, sender.ecdsaPublicKey);
+            if (!r.verified) return;
+          } catch { return; }
+        }
+        const swap = (arr) => Array.isArray(arr) ? arr.map(x => x.id === raw.id ? { ...x, iv: next.iv, ciphertext: next.ciphertext, signature: next.signature, editedAt: next.editedAt } : x) : arr;
+        if (store.messages[d.roomId]) store.messages[d.roomId] = swap(store.messages[d.roomId]);
+        state.rawMessages[d.roomId] = swap(state.rawMessages[d.roomId]);
+        saveLocalStore(store);
+        const dec = await decryptMsg(next, room);
+        state.messagesByRoom[d.roomId] = (state.messagesByRoom[d.roomId] || []).map(x => x.id === raw.id ? dec : x);
+        renderRoomsSoon();
+        if (state.activeRoomId === d.roomId) renderMessagesSoon();
+      }
+
+      // ───────── Upload progress ─────────
+      const uploadProg = new Map(); // msgId -> pct while the socket is still draining
+      const pendingUploads = {};     // roomId -> [{id,name,size,kind,pct,label}]
+      function progHtml(pct, label) { return `<div class="msg-prog-track"><div class="msg-prog-fill" style="width:${pct}%"></div></div><span class="mono">${escapeHtml(label)}</span>`; }
+      function updateProgDom(key, pct, label) {
+        for (const el of document.querySelectorAll(`[data-prog="${CSS.escape(key)}"]`)) {
+          const f = el.querySelector('.msg-prog-fill'); if (f) f.style.width = pct + '%';
+          const l = el.querySelector('span.mono'); if (l) l.textContent = label;
+        }
+      }
+      function wsBuffered() {
+        let b = 0;
+        try {
+          if (state.transport === 'mqtt' && state.mqtt) { for (const l of (state.mqtt.links || [])) b = Math.max(b, l.client?.ws?.bufferedAmount || 0); }
+          else if (state.ws) b = state.ws.bufferedAmount || 0;
+        } catch {}
+        return b;
+      }
+      function trackSocketDrain(msgId) {
+        const start = wsBuffered();
+        if (!start) return;
+        uploadProg.set(msgId, 0);
+        const t0 = Date.now();
+        const tick = () => {
+          const b = wsBuffered();
+          const pct = Math.max(0, Math.min(99, Math.round((1 - b / start) * 100)));
+          if (b === 0 || Date.now() - t0 > 120000) { uploadProg.delete(msgId); updateProgDom(msgId, 100, 'Sent'); setTimeout(() => { if (state.activeRoomId) renderMessagesSoon(); }, 250); return; }
+          updateProgDom(msgId, pct, `Uploading ${pct}%`);
+          setTimeout(tick, 120);
+        };
+        setTimeout(tick, 60);
+      }
+      function addPendingUpload(roomId, up) {
+        (pendingUploads[roomId] = pendingUploads[roomId] || []).push(up);
+        if (state.activeRoomId === roomId) { renderMessages(false); }
+      }
+      function setPendingUpload(roomId, up, pct, label) {
+        up.pct = pct; up.label = label;
+        updateProgDom(up.id, pct, label);
+      }
+      function removePendingUpload(roomId, up) {
+        pendingUploads[roomId] = (pendingUploads[roomId] || []).filter(x => x !== up);
+        if (state.activeRoomId === roomId) renderMessages(true);
+      }
+      function buildPendingRows(box, roomId) {
+        for (const up of (pendingUploads[roomId] || [])) {
+          const wrap = document.createElement('div');
+          wrap.className = 'msg-wrap own upload-row';
+          const bubble = document.createElement('div');
+          bubble.className = 'msg-bubble';
+          bubble.innerHTML = `<div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px">${escapeHtml(up.name)}</div><div class="mono" style="font-size:11px;opacity:.75">${escapeHtml(fmtBytes(up.size || 0))}</div><div class="msg-prog" data-prog="${escapeHtml(up.id)}">${progHtml(up.pct, up.label)}</div>`;
+          wrap.appendChild(bubble);
+          box.appendChild(wrap);
+        }
+      }
+
       function setReplyTarget(m, room) {
         if (!m || m.deleted) return;
         const sender = (room?.members || []).find(u => u.id === m.senderId) || state.meshUsers.get(m.senderId);
@@ -4951,6 +5226,7 @@
       }
 
       function clearReplyTarget() {
+        if (state.editing) { state.editing = null; const i = $('msgInput'); if (i) { i.value = ''; resizeMsgInput(); } }
         state.replyTo = null;
         $('replyBar').classList.add('hidden');
       }
@@ -5102,6 +5378,15 @@
           };
           list.appendChild(repBtn);
 
+          if (canEditMsg(m)) {
+            const edBtn = document.createElement('button');
+            edBtn.type = 'button';
+            edBtn.className = 'msg-action-item';
+            edBtn.innerHTML = '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg><span>Edit</span>';
+            edBtn.onclick = () => { closeMsgActionMenu(); startEdit(m, room); };
+            list.appendChild(edBtn);
+          }
+
           if ((m.kind === 'image' || m.kind === 'video' || m.kind === 'file') && m.mediaUrl) {
             const dlBtn = document.createElement('a');
             dlBtn.className = 'msg-action-item';
@@ -5185,19 +5470,56 @@
           }, 420);
         }, { passive: true });
 
+        let swiping = false, swipeDx = 0, swipeBuzz = false;
+        const SWIPE_TRIGGER = 56;
+        const swipeEl = () => bubble.parentElement;
+        const resetSwipe = () => {
+          const w = swipeEl();
+          if (w) { w.classList.remove('swiping'); w.classList.add('snap'); w.style.transform = ''; const ic = w.querySelector('.swipe-ico'); if (ic) ic.remove(); setTimeout(() => w.classList.remove('snap'), 220); }
+          swiping = false; swipeDx = 0; swipeBuzz = false;
+        };
+        const canSwipeReply = () => !m.deleted && !m.decryptError && !bubble.closest('.upload-row');
         bubble.addEventListener('touchmove', (e) => {
           const t = e.touches[0];
-          if (Math.hypot(t.clientX - startX, t.clientY - startY) > 10) cancel();
+          const dx = t.clientX - startX, dy = t.clientY - startY;
+          if (swiping || (canSwipeReply() && dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.6)) {
+            const w = swipeEl();
+            if (!w) return;
+            if (!swiping) {
+              swiping = true; cancel();
+              w.classList.add('swiping');
+              const ic = document.createElement('span');
+              ic.className = 'swipe-ico';
+              ic.innerHTML = '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>';
+              w.appendChild(ic);
+            }
+            swipeDx = Math.max(-90, Math.min(0, dx));
+            w.style.transform = `translateX(${swipeDx}px)`;
+            const ic = w.querySelector('.swipe-ico');
+            if (ic) { ic.style.opacity = String(Math.min(1, Math.abs(swipeDx) / SWIPE_TRIGGER)); ic.style.right = (-Math.abs(swipeDx) + 4) + 'px'; }
+            if (!swipeBuzz && swipeDx <= -SWIPE_TRIGGER) {
+              swipeBuzz = true;
+              if (state.settings.vibrateEnabled && navigator.vibrate) { try { navigator.vibrate(12); } catch {} }
+            }
+            return;
+          }
+          if (Math.hypot(dx, dy) > 10) cancel();
         }, { passive: true });
 
         bubble.addEventListener('touchend', (e) => {
           cancel();
+          if (swiping) {
+            const fire = swipeDx <= -SWIPE_TRIGGER;
+            resetSwipe();
+            if (fire) setReplyTarget(m, room);
+            return;
+          }
           if (triggered) {
             e.preventDefault();
             triggered = false;
           }
         });
-        bubble.addEventListener('touchcancel', cancel);
+        bubble.addEventListener('touchcancel', () => { cancel(); if (swiping) resetSwipe(); });
 
         bubble.addEventListener('mousedown', (e) => {
           if (e.button !== 0 || e.target.closest('button, a, video')) return;
@@ -5223,11 +5545,31 @@
         });
       }
 
-      function openMediaLightbox(url, title) {
-        $('lightboxImg').src = url;
-        $('lightboxTitle').textContent = title || 'Photo';
+      const lb = { s: 1, x: 0, y: 0, ptrs: new Map(), d0: 0, s0: 1, moved: false, lastTap: 0, sx: 0, sy: 0, x0: 0, y0: 0 };
+      function lbEl() { return $('lightboxVideo').classList.contains('hidden') ? $('lightboxImg') : $('lightboxVideo'); }
+      function lbApply(animate) {
+        const el = lbEl();
+        const w = el.offsetWidth * lb.s, h = el.offsetHeight * lb.s;
+        const body = $('lightboxBody');
+        const maxX = Math.max(0, (w - body.clientWidth) / 2), maxY = Math.max(0, (h - body.clientHeight) / 2);
+        lb.x = Math.max(-maxX, Math.min(maxX, lb.x));
+        lb.y = Math.max(-maxY, Math.min(maxY, lb.y));
+        if (lb.s <= 1.001) { lb.x = 0; lb.y = 0; }
+        el.style.transition = animate ? 'transform .18s ease' : 'none';
+        el.style.transform = `translate(${lb.x}px, ${lb.y}px) scale(${lb.s})`;
+        el.dataset.zoom = lb.s.toFixed(2);
+      }
+      function lbZoomTo(next, animate = true) { lb.s = Math.max(1, Math.min(6, next)); lbApply(animate); }
+      function lbReset() { lb.s = 1; lb.x = 0; lb.y = 0; lb.ptrs.clear(); for (const el of [$('lightboxImg'), $('lightboxVideo')]) { el.style.transform = ''; el.style.transition = 'none'; delete el.dataset.zoom; } }
+      function openMediaLightbox(url, title, kind) {
+        lbReset();
+        const vid = kind === 'video';
+        $('lightboxImg').classList.toggle('hidden', vid);
+        $('lightboxVideo').classList.toggle('hidden', !vid);
+        if (vid) { $('lightboxVideo').src = url; } else { $('lightboxImg').src = url; }
+        $('lightboxTitle').textContent = title || (vid ? 'Video' : 'Photo');
         $('lightboxDownload').href = url;
-        $('lightboxDownload').download = title || 'photo.jpg';
+        $('lightboxDownload').download = title || (vid ? 'video.mp4' : 'photo.jpg');
         $('mediaLightbox').classList.remove('hidden');
         if (!nav.applyingPop && nav.stack[nav.stack.length - 1]?.kind !== 'lightbox') {
           nav.stack.push({ kind: 'lightbox' });
@@ -5237,12 +5579,59 @@
 
       function closeMediaLightbox(opts = {}) {
         $('mediaLightbox').classList.add('hidden');
+        try { $('lightboxVideo').pause(); } catch {}
+        $('lightboxVideo').removeAttribute('src');
+        try { $('lightboxVideo').load(); } catch {}
         $('lightboxImg').removeAttribute('src');
+        lbReset();
         if (!opts.skipHistory && !nav.applyingPop && nav.stack[nav.stack.length - 1]?.kind === 'lightbox') {
           nav.stack.pop();
           scheduleHistorySync();
         }
       }
+
+      (function initLightboxZoom() {
+        const body = $('lightboxBody');
+        const dist = () => { const p = [...lb.ptrs.values()]; return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+        const inControls = (e) => { const v = $('lightboxVideo'); if (v.classList.contains('hidden') || e.target !== v) return false; const r = v.getBoundingClientRect(); return e.clientY > r.bottom - 56 && e.clientY < r.bottom; };
+        body.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('.lb-zoom') || inControls(e)) return;
+          lb.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          try { body.setPointerCapture(e.pointerId); } catch {}
+          lb.moved = false;
+          if (lb.ptrs.size === 2) { lb.d0 = dist() || 1; lb.s0 = lb.s; }
+          else { lb.sx = e.clientX; lb.sy = e.clientY; lb.x0 = lb.x; lb.y0 = lb.y; }
+        });
+        body.addEventListener('pointermove', (e) => {
+          if (!lb.ptrs.has(e.pointerId)) return;
+          lb.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (lb.ptrs.size >= 2) {
+            lb.moved = true;
+            lb.s = Math.max(1, Math.min(6, lb.s0 * dist() / lb.d0));
+            lbApply(false);
+          } else if (lb.s > 1.001) {
+            if (Math.hypot(e.clientX - lb.sx, e.clientY - lb.sy) > 4) lb.moved = true;
+            lb.x = lb.x0 + (e.clientX - lb.sx); lb.y = lb.y0 + (e.clientY - lb.sy);
+            lbApply(false);
+          } else if (Math.hypot(e.clientX - lb.sx, e.clientY - lb.sy) > 6) lb.moved = true;
+        });
+        const up = (e) => {
+          if (!lb.ptrs.has(e.pointerId)) return;
+          lb.ptrs.delete(e.pointerId);
+          if (lb.ptrs.size === 1) { const p = [...lb.ptrs.values()][0]; lb.sx = p.x; lb.sy = p.y; lb.x0 = lb.x; lb.y0 = lb.y; }
+          if (lb.ptrs.size === 0 && !lb.moved && e.type === 'pointerup' && e.target !== $('lightboxVideo')) {
+            const now = Date.now();
+            if (now - lb.lastTap < 320) { lbZoomTo(lb.s > 1.2 ? 1 : 2.5); lb.lastTap = 0; lb.moved = true; }
+            else lb.lastTap = now;
+          }
+        };
+        body.addEventListener('pointerup', up);
+        body.addEventListener('pointercancel', up);
+        body.addEventListener('wheel', (e) => { e.preventDefault(); lbZoomTo(lb.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), false); }, { passive: false });
+        $('lbZoomIn').onclick = (e) => { e.stopPropagation(); lbZoomTo(lb.s * 1.5); };
+        $('lbZoomOut').onclick = (e) => { e.stopPropagation(); lbZoomTo(lb.s / 1.5); };
+        window.addEventListener('resize', () => { if (lb.s > 1) lbApply(false); });
+      })();
 
       const msgWindow = {}; // roomId -> how many latest messages are rendered
       function scrollToMessage(msgId) {
@@ -5331,7 +5720,7 @@
               img.loading = 'lazy';
               img.src = m.mediaUrl;
               img.alt = m.fileName || 'Shared photo';
-              img.onclick = () => openMediaLightbox(m.mediaUrl, m.fileName || 'photo.jpg');
+              img.onclick = () => openMediaLightbox(m.mediaUrl, m.fileName || 'photo.jpg', 'image');
               mw.appendChild(img);
               if (m.caption) {
                 const cap = document.createElement('div');
@@ -5358,7 +5747,10 @@
               dl.href = m.mediaUrl;
               dl.download = m.fileName || 'video.mp4';
               dl.textContent = 'Save';
-              bar.appendChild(dl);
+              const zb = document.createElement('button');
+              zb.type = 'button'; zb.className = 'msg-media-dl'; zb.textContent = 'Zoom';
+              zb.onclick = () => openMediaLightbox(m.mediaUrl, m.fileName || 'video.mp4', 'video');
+              bar.append(zb, dl);
               mw.appendChild(bar);
               if (m.caption) {
                 const cap = document.createElement('div');
@@ -5397,8 +5789,16 @@
               bubble.appendChild(mw);
             } else {
               const txtEl = document.createElement('span');
-              txtEl.textContent = m.text || '';
+              renderTextWithLinks(txtEl, m.text || '');
               bubble.appendChild(txtEl);
+              if (m.editedAt) { const ed = document.createElement('span'); ed.className = 'msg-edited'; ed.textContent = 'edited'; bubble.appendChild(ed); }
+              if (m.link && m.link.url) bubble.appendChild(buildLinkCard(m.link));
+            }
+            if (own && uploadProg.has(m.id)) {
+              const pr = document.createElement('div');
+              pr.className = 'msg-prog'; pr.dataset.prog = m.id;
+              pr.innerHTML = progHtml(0, 'Uploading 0%');
+              bubble.appendChild(pr);
             }
           }
           attachLongPress(bubble, m, room);
@@ -5428,7 +5828,8 @@
           wrap.appendChild(foot);
           box.appendChild(wrap);
         }
-        box.scrollTop = preserveScroll ? prevScroll : box.scrollHeight;
+        buildPendingRows(box, room.id);
+        box.scrollTop = (preserveScroll && !(pendingUploads[room.id] || []).length) ? prevScroll : box.scrollHeight;
         syncTypingBubble(room.id);
       }
 
@@ -5529,6 +5930,7 @@
       async function sendAttachment(file, mode) {
         const room = state.rooms.find(r => r.id === state.activeRoomId);
         if (!file || !room) return;
+        if (guardBlocked(room)) return;
         const k = await getRoomKey(room, room.keyVersion);
         if (!k) return showNotice('Waiting for room encryption key.');
 
@@ -5543,8 +5945,9 @@
           return showNotice(`File exceeds the 4 MB encrypted relay limit (${fmtBytes(file.size)}).`);
         }
 
+        const up = { id: 'up_' + Math.random().toString(36).slice(2, 9), name: file.name || (kind === 'image' ? 'photo' : kind === 'video' ? 'video' : 'file'), size: file.size || 0, kind, pct: 3, label: 'Preparing…' };
+        addPendingUpload(room.id, up);
         try {
-          showNotice(kind === 'image' ? 'Encrypting photo...' : kind === 'video' ? 'Encrypting video...' : 'Encrypting file...');
           let bytes, mimeType, fileName;
           if (isImg) {
             const opt = await optimizePhotoFile(file);
@@ -5560,6 +5963,7 @@
           if (bytes.length > MAX_BYTES) {
             return showNotice(`Attachment exceeds 4 MB after optimization (${fmtBytes(bytes.length)}).`);
           }
+          setPendingUpload(room.id, up, 35, 'Encrypting…');
 
           const inp = $('msgInput');
           const caption = inp.value.trim();
@@ -5573,6 +5977,7 @@
           }, bytes);
 
           const enc = await encryptPayload(k, frame, aad, state.identity.ecdsaPrivateKey);
+          setPendingUpload(room.id, up, 60, 'Sending…');
           const msg = {
             id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
             roomId: room.id,
@@ -5588,16 +5993,17 @@
             clearReplyTarget();
             resizeMsgInput();
             await deliverOfflineMessage(msg);
-            showNotice(kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
             return;
           }
           const how = publishMessage(msg);
           inp.value = '';
           clearReplyTarget();
           resizeMsgInput();
-          showNotice(how === 'queued' ? 'No connection: it will send when you are back online' : kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
+          if (how === 'queued') showNotice('No connection: it will send when you are back online'); else trackSocketDrain(msg.id);
         } catch (err) {
           showNotice(err.message || 'Failed to encrypt attachment.');
+        } finally {
+          removePendingUpload(room.id, up);
         }
       }
 
@@ -5693,12 +6099,16 @@
         const text = inp.value.trim();
         const room = state.rooms.find(r => r.id === state.activeRoomId);
         if (!text || !room) return;
+        if (guardBlocked(room)) return;
+        if (state.editing) return submitEdit(text);
         inp.focus({ preventScroll: true });
         const k = await getRoomKey(room, room.keyVersion);
         if (!k) return showNotice('Waiting for room encryption key.');
         try {
           const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
           const payloadObj = state.replyTo ? { text, replyTo: state.replyTo } : { text };
+          const lurl = firstUrl(text);
+          if (lurl) { const lk = await fetchLinkPreview(lurl); if (lk) payloadObj.link = lk; }
           const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify(payloadObj)), aad, state.identity.ecdsaPrivateKey);
           const msg = {
             id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
@@ -5946,6 +6356,7 @@
       }
 
       async function beginCall(roomId, mode, isJoin) {
+        if (guardBlocked(state.rooms.find(r => r.id === roomId))) return;
         if (state.transport === 'offline') return showNotice('Calls require an active internet connection.');
         if (!navigator.mediaDevices?.getUserMedia) return showNotice('Media devices require HTTPS or localhost.');
         try {
@@ -6643,6 +7054,19 @@
             renderPresenceControl();
             body.appendChild(presenceBox);
             state.onPresenceChangeHook = renderHero;
+            const blkBtn = document.createElement('button');
+            blkBtn.type = 'button';
+            blkBtn.id = 'blockUserBtn';
+            blkBtn.className = 'btn-outline';
+            blkBtn.style.cssText = 'height:40px;width:100%;color:var(--danger, #DC2626)';
+            const paintBlk = () => { blkBtn.textContent = isBlocked(other.id) ? `Unblock ${other.displayName}` : `Block ${other.displayName}`; };
+            paintBlk();
+            blkBtn.onclick = () => {
+              if (isBlocked(other.id)) { setBlocked(other.id, false); showNotice(`Unblocked ${other.displayName}`); }
+              else if (window.confirm(`Block ${other.displayName}? You won't receive their messages, calls or status, and they won't see yours.`)) { setBlocked(other.id, true, other.displayName); showNotice(`Blocked ${other.displayName}`); }
+              paintBlk(); renderHero(); renderPresenceControl();
+            };
+            body.appendChild(blkBtn);
           }
 
           const tabs = document.createElement('div');
@@ -7254,6 +7678,48 @@
                 exGroup.appendChild(list);
               }
 
+              pGroup.appendChild(makeSwitchRow(
+                'Link previews',
+                'When you send a link, include its title and description (looked up by your phone, never by the receiver)',
+                s.linkPreviews !== false,
+                (val) => { saveSettings({ ...state.settings, linkPreviews: val }); }
+              ));
+
+              const blkMap = s.blockedUsers || {};
+              const blkIds = Object.keys(blkMap).filter(uid => blkMap[uid]);
+              const blkGroup = document.createElement('div');
+              blkGroup.className = 'setting-group';
+              blkGroup.style.cssText = 'border-top:1px solid var(--border);padding-top:12px';
+              blkGroup.innerHTML = '<div class="setting-label">Blocked Users</div>';
+              if (blkIds.length === 0) {
+                const hint = document.createElement('div');
+                hint.style.cssText = 'font-size:12px;color:var(--muted);line-height:1.5';
+                hint.textContent = 'No blocked users. Open a chat, tap the contact’s name and choose Block.';
+                blkGroup.appendChild(hint);
+              } else {
+                const bl = document.createElement('div');
+                bl.className = 'dir-list';
+                bl.id = 'blockedList';
+                const bstore = loadLocalStore();
+                for (const uid of blkIds) {
+                  const u = state.meshUsers.get(uid) || bstore.contacts?.[uid] || bstore.users?.[uid];
+                  const row = document.createElement('div');
+                  row.className = 'dir-item';
+                  const av = document.createElement('span');
+                  av.className = 'avatar avatar-sm';
+                  renderAvatarInto(av, u || blkMap[uid].name || 'User');
+                  const info = document.createElement('div');
+                  info.style.cssText = 'flex:1;min-width:0';
+                  info.innerHTML = `<div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(u?.displayName || blkMap[uid].name || 'Contact')}</div><div class="mono" style="font-size:11px;color:var(--muted)">${escapeHtml(u?.handle ? '@' + u.handle : uid)}</div>`;
+                  const ub = document.createElement('button');
+                  ub.type = 'button'; ub.className = 'btn-outline'; ub.style.height = '32px'; ub.textContent = 'Unblock';
+                  ub.onclick = () => { setBlocked(uid, false); renderTab(); showNotice(`Unblocked ${u?.displayName || blkMap[uid].name || 'contact'}`); };
+                  row.append(av, info, ub);
+                  bl.appendChild(row);
+                }
+                blkGroup.appendChild(bl);
+              }
+
               // Receipts and typing
               pGroup.appendChild(makeSwitchRow(
                 'Read receipts',
@@ -7269,7 +7735,7 @@
               ));
 
               pGroup.appendChild(makeDisappearRow(Number(s.disappearMs) || 0, (v) => { saveSettings({ ...state.settings, disappearMs: v || 0 }); const r = state.rooms.find(x => x.id === state.activeRoomId); if (r) updateThreadHeader(r); }, ''));
-              panel.append(pGroup, exGroup, buildCallRelayGroup());
+              panel.append(pGroup, exGroup, blkGroup, buildCallRelayGroup());
             }
           };
 
@@ -8950,6 +9416,7 @@
             else if (d.type === 'message:new' && d.message && d.message.senderId !== state.identity.userId) await ingestIncomingMessage(d.message, false);
             else if (d.type === 'message:react') applyIncomingReaction(d);
             else if (d.type === 'message:delete') applyIncomingDelete(d);
+            else if (d.type === 'message:edit' && d.senderId !== state.identity.userId) await applyIncomingEdit(d);
           }
         };
       }
@@ -9497,9 +9964,14 @@
       };
       $('backBtn').onclick = () => goToHomeView();
       $('replyCancelBtn').onclick = clearReplyTarget;
+      $('blockedBarBtn').onclick = () => {
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        const o = dmBlockedUser(room);
+        if (o) { setBlocked(o.id, false); showNotice(`Unblocked ${o.displayName || 'contact'}`); }
+      };
       $('msgActionBackdrop').onclick = (e) => { if (e.target === $('msgActionBackdrop')) closeMsgActionMenu(); };
       $('lightboxClose').onclick = () => closeMediaLightbox();
-      $('mediaLightbox').onclick = (e) => { if (e.target === $('mediaLightbox') || e.target === $('lightboxBody')) closeMediaLightbox(); };
+      $('mediaLightbox').onclick = (e) => { if (lb.moved || lb.s > 1.01) { lb.moved = false; return; } if (e.target === $('mediaLightbox') || e.target === $('lightboxBody')) closeMediaLightbox(); };
 
       $('attachBtn').onclick = (e) => {
         e.stopPropagation();
