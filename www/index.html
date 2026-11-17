@@ -2509,10 +2509,21 @@
         };
       })();
 
+      // One shared heartbeat for every relay socket (and background presence). They all fire in the same
+      // instant, so the phone's radio wakes once per beat instead of once per socket at different times.
+      const HEARTBEAT_MS = 75000;      // below the brokers' limit: CONNECT keep-alive is 120 s (they allow 1.5x)
+      const Heartbeat = (() => {
+        const fns = new Set(); let id = null;
+        return {
+          add(fn) { fns.add(fn); if (!id) id = Ticker.start(() => { for (const f of [...fns]) { try { f(); } catch {} } }, HEARTBEAT_MS); },
+          remove(fn) { fns.delete(fn); if (!fns.size && id) { Ticker.stop(id); id = null; } }
+        };
+      })();
+
       class MqttWsClient {
         constructor(url, clientId) {
           this.url = url; this.clientId = clientId; this.ws = null;
-          this.pid = 1; this.rx = new Uint8Array(0); this.pingTimer = null;
+          this.pid = 1; this.rx = new Uint8Array(0); this.beat = null; this.lastRx = 0;
           this.subs = new Set(); this.onMessage = null; this.onClose = null;
         }
         static encodeVarInt(n) {
@@ -2535,17 +2546,18 @@
             try { this.ws = new WebSocket(this.url, 'mqtt'); this.ws.binaryType = 'arraybuffer'; }
             catch (err) { fail(err); return; }
             this.ws.onopen = () => {
-              const vh = [0, 4, 77, 81, 84, 84, 4, 2, 0, 60];
+              const vh = [0, 4, 77, 81, 84, 84, 4, 2, 0, 120];
               const pl = MqttWsClient.utf8Field(this.clientId);
               this.ws.send(new Uint8Array([0x10, ...MqttWsClient.encodeVarInt(vh.length + pl.length), ...vh, ...pl]));
             };
             this.ws.onerror = () => fail(new Error(`WebSocket error (${this.url})`));
             this.ws.onclose = () => {
-              Ticker.stop(this.pingTimer);
+              if (this.beat) { Heartbeat.remove(this.beat); this.beat = null; }
               if (!settled) fail(new Error(`Connection closed (${this.url})`));
               else if (this.onClose) this.onClose();
             };
             this.ws.onmessage = (ev) => {
+              this.lastRx = Date.now();
               const chunk = new Uint8Array(ev.data);
               const merged = new Uint8Array(this.rx.length + chunk.length);
               merged.set(this.rx); merged.set(chunk, this.rx.length);
@@ -2554,9 +2566,15 @@
               for (const p of pkts) {
                 if (p.type === 2 && !settled) {
                   settled = true; clearTimeout(timer);
-                  this.pingTimer = Ticker.start(() => {
-                    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(new Uint8Array([0xC0, 0x00]));
-                  }, 25000);
+                  this.lastRx = Date.now();
+                  this.beat = () => {
+                    if (this.ws?.readyState !== WebSocket.OPEN) return;
+                    // The broker answers every ping. Silence for two beats means the socket died quietly
+                    // (carrier NAT, phone asleep): close it so the normal reconnect runs.
+                    if (Date.now() - this.lastRx > HEARTBEAT_MS * 2.2) { try { this.ws.close(); } catch {} return; }
+                    this.ws.send(new Uint8Array([0xC0, 0x00]));
+                  };
+                  Heartbeat.add(this.beat);
                   resolve(this);
                 } else if (p.type === 3) {
                   const tLen = (p.body[0] << 8) | p.body[1];
@@ -2601,7 +2619,7 @@
           this.ws.send(new Uint8Array([retain ? 0x31 : 0x30, ...MqttWsClient.encodeVarInt(t.length + p.length), ...t, ...p]));
           return true;
         }
-        close() { Ticker.stop(this.pingTimer); this.onClose = null; try { this.ws?.close(); } catch {} }
+        close() { if (this.beat) { Heartbeat.remove(this.beat); this.beat = null; } this.onClose = null; try { this.ws?.close(); } catch {} }
       }
 
       // The public brokers are independent servers that do not share messages. If two phones
@@ -2644,7 +2662,7 @@
         }
         _scheduleRetry(link) {
           if (this.closed || link.timer) return;
-          const delay = Math.min(30000, 3000 * Math.pow(1.6, link.attempt++));
+          const delay = Math.min(natInBackground() ? 120000 : 30000, 3000 * Math.pow(1.6, link.attempt++));
           link.timer = setTimeout(() => {
             link.timer = null;
             if (this.closed || link.client) return;
@@ -3463,7 +3481,7 @@
           return { enabled: false, reason: 'user_off', online: false, lastSeen: 0, label: 'Status off' };
         }
         const rec = state.presenceByUser.get(userId);
-        const online = Boolean(rec && rec.online && (Date.now() - rec.updatedAt) < PRESENCE_TTL_MS);
+        const online = Boolean(rec && rec.online && (Date.now() - rec.updatedAt) < (rec.ttl || PRESENCE_TTL_MS));
         const lastSeen = rec?.lastSeen || rec?.updatedAt || 0;
         const label = online ? 'Online' : (lastSeen ? `Offline · ${fmtTime(lastSeen)}` : 'Offline');
         return { enabled: true, reason: '', online, lastSeen, label };
@@ -3477,7 +3495,8 @@
           targetUserId,
           online: Boolean(online),
           wantReply: Boolean(wantReply),
-          ts: Date.now()
+          ts: Date.now(),
+          hb: natInBackground() ? HEARTBEAT_MS : PRESENCE_HEARTBEAT_MS
         };
         if (state.transport === 'mqtt' && state.mqtt?.ws?.readyState === WebSocket.OPEN) {
           state.mqtt.publish(`${MESH_PREFIX}/inbox/${targetUserId}`, pkt, false);
@@ -3531,7 +3550,8 @@
         state.presenceByUser.set(d.userId, {
           online: isOnline,
           lastSeen: isOnline ? (d.ts || now) : (d.ts || prev?.lastSeen || now),
-          updatedAt: now
+          updatedAt: now,
+          ttl: Math.min(Math.max(Number(d.hb) * 2.2 || 0, PRESENCE_TTL_MS), 240000) // longer beat -> longer grace
         });
         if (d.wantReply && isOnline && canSharePresenceTo(d.userId)) {
           sendTargetedPresence(d.userId, true, false);
@@ -3545,7 +3565,7 @@
         const now = Date.now();
         let changed = false;
         for (const [uid, rec] of state.presenceByUser.entries()) {
-          if (rec.online && (now - rec.updatedAt) >= PRESENCE_TTL_MS) {
+          if (rec.online && (now - rec.updatedAt) >= (rec.ttl || PRESENCE_TTL_MS)) {
             state.presenceByUser.set(uid, { ...rec, online: false, lastSeen: rec.lastSeen || rec.updatedAt });
             changed = true;
           }
@@ -3555,6 +3575,7 @@
 
       function stopPresenceLoop() {
         Ticker.stop(state.presenceTimer);
+        if (state.presenceBeat) { Heartbeat.remove(state.presenceBeat); state.presenceBeat = null; }
         clearInterval(state.presenceSweepTimer);
         state.presenceTimer = null;
         state.presenceSweepTimer = null;
@@ -3566,12 +3587,11 @@
         if (state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
           broadcastPresence(true, true);
         }
-        state.presenceTimer = Ticker.start(() => {
-          if (state.identity && state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
-            broadcastPresence(true, false);
-          }
-        }, PRESENCE_HEARTBEAT_MS);
-        state.presenceSweepTimer = setInterval(expireStalePresence, 15000);
+        const presenceOn = () => state.identity && state.settings.showOnlineStatus && state.settings.shareOnlineStatus;
+        state.presenceTimer = Ticker.start(() => { if (presenceOn() && !natInBackground()) broadcastPresence(true, false); }, PRESENCE_HEARTBEAT_MS);
+        state.presenceBeat = () => { if (presenceOn() && natInBackground()) broadcastPresence(true, false); };
+        Heartbeat.add(state.presenceBeat);
+        state.presenceSweepTimer = setInterval(() => { if (appVisible()) expireStalePresence(); }, 15000);
       }
 
       function renderRooms() {
@@ -4170,7 +4190,7 @@
       function pollReceipts(force) {
         if (!state.identity || state.transport !== 'mqtt' || !state.mqtt?.ws) return;
         const roomId = state.activeRoomId;
-        if (!roomId || document.hidden) return;
+        if (!roomId || !appVisible()) return;
         markRoomSeen(roomId); // retries any receipt that could not be sent earlier
         const room = state.rooms.find(r => r.id === roomId);
         if (!room) return;
@@ -4369,8 +4389,8 @@
         state.typingTimer = setTimeout(stopTyping, TYPING_IDLE_MS);
       }
 
-      setInterval(() => { if (!document.hidden) sweepTyping(); }, 1000);
-      setInterval(() => { if (!document.hidden) refreshAllOwnStatuses(); }, 4000);
+      setInterval(() => { if (appVisible() && Object.keys(state.typingShown).length) sweepTyping(); }, 1000);
+      setInterval(() => { if (appVisible()) refreshAllOwnStatuses(); }, 4000);
 
       function sendSignal(payload) {
         if (state.transport === 'http') {
@@ -5409,6 +5429,8 @@
         try { if (typeof n.isForeground === 'function') return !n.isForeground(); } catch {}
         return document.hidden;
       }
+      // True when the user can actually see the app. Background timers check this and do nothing otherwise.
+      function appVisible() { return !document.hidden && !natInBackground(); }
       function natStatus() { try { return JSON.parse(natCall('status') || 'null'); } catch { return null; } }
       function natAnnounceMessage(msg, room, decMsg) {
         const sender = (room.members || []).find(u => u.id === msg.senderId) || state.meshUsers.get(msg.senderId);
@@ -5472,7 +5494,15 @@
         if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
         window.sottoNotifDrain();
       }
-      Ticker.start(() => { if (nativeNotifyInit && !document.hidden) window.sottoNotifDrain(); }, 3000);
+      // Native pokes sottoNotifDrain itself when an action arrives; this is only a slow safety net, and
+      // coming back to the app drains at once (see the visibility/focus hooks).
+      setInterval(() => { if (nativeNotifyInit && appVisible()) window.sottoNotifDrain(); }, 20000);
+      function onAppResumed() {
+        if (nativeNotifyInit) window.sottoNotifDrain();
+        try { expireStalePresence(); } catch {}
+      }
+      window.addEventListener('focus', onAppResumed);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) onAppResumed(); });
 
       async function sendText() {
         const inp = $('msgInput');
