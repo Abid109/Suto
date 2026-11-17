@@ -138,7 +138,7 @@ Choose Off, 10 seconds, 1 hour or 24 hours per chat (chat info > Appearance) or 
 
 ## Link a new phone with a QR code
 
-On the new phone choose "Link from another phone (show QR)". On a signed-in phone open Profile > Link new device (scan QR) and scan it. The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
+On the new phone choose "Link from another phone (show QR)". On a signed-in phone open Settings > Link a new device and scan it. The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
 
 ## Voice speed
 

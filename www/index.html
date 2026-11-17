@@ -8688,7 +8688,7 @@
           status.id = 'linkStatus'; status.style.cssText = 'font-size:13px;color:var(--muted);text-align:center';
           const how = document.createElement('div');
           how.style.cssText = 'font-size:12px;color:var(--muted);text-align:center';
-          how.textContent = 'On your other phone: open Profile (phone lock needed) > Link new device (scan QR). Your keys travel encrypted straight between the two phones.';
+          how.textContent = 'On your other phone: open Settings > Link a new device (phone lock needed). Your keys travel encrypted straight between the two phones.';
           const again = document.createElement('button');
           again.type = 'button'; again.className = 'btn-outline'; again.textContent = 'New code'; again.classList.add('hidden');
           wrap.append(pill, frame, status, how, again);
@@ -8786,7 +8786,7 @@
             const raw = String(rawText || '').trim();
             if (!raw) return false;
             const linkReq = parseLinkRequest(raw);
-            if (linkReq && !isLink) { showNotice('That is a device-link code. Open Profile > Link new device to scan it.'); return false; }
+            if (linkReq && !isLink) { showNotice('That is a device-link code. Open Settings > Link a new device to scan it.'); return false; }
             if (linkReq) {
               stopScanner();
               scannedResult = { kind: 'link', req: linkReq };
