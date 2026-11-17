@@ -595,6 +595,7 @@
       background-position: center;
       background-repeat: no-repeat;
     }
+    .exp-badge { opacity: .85; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .messages.has-custom-bg .msg-foot {
       background: rgba(255, 255, 255, 0.78);
       color: #0F172A;
@@ -1725,6 +1726,7 @@
             <span>Generate keys &amp; enter</span>
           </button>
           <button id="setupModeBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Sign in with an account (use it on any phone)</button>
+          <button id="linkDeviceBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Link from another phone (show QR)</button>
         </form>
         <div id="recoverBox" class="hidden" style="margin:12px 0;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-alt);display:flex;flex-direction:column;gap:8px">
           <div style="font-size:13px;font-weight:600">Recovery code</div>
@@ -2091,6 +2093,7 @@
       ];
 
       const DEFAULT_SETTINGS = {
+        disappearMs: 0, // default time-to-live for new messages (0 = keep)
         themeMode: 'system', // 'light' | 'dark' | 'system'
         accent: 'slate',
         fontSize: 'medium', // 'compact' | 'medium' | 'large'
@@ -3979,6 +3982,7 @@
         const delScope = state.deletedByRoom[m.roomId]?.[m.id] || store.deletedIds?.[m.roomId]?.[m.id];
         if (delScope === 'me') return;
         state.seenMsgIds.add(m.id);
+        if (m.expiresAt || m.ttlMs) { m = sanitizeExpiry({ ...m }); if (m.expiresAt) state.hasExpiring = true; }
         if (delScope === 'everyone') {
           m = { ...m, deleted: true };
         }
@@ -4053,8 +4057,110 @@
         const notes = isNotesRoom(room);
         for (const bid of ['audioCallBtn', 'videoCallBtn']) $(bid)?.classList.toggle('hidden', notes);
         if (notes) { $('threadSub').textContent = 'Only you · private notes stay on this phone'; return; }
-        $('threadSub').innerHTML = `${livePart}E2E · ${(room.memberIds || []).length} members · v${escapeHtml(String(room.keyVersion))}${escapeHtml(muted)}${escapeHtml(bioSnippet)}`;
+        const ttlHint = roomTtl(room.id) > 0 ? ' · ⏳ ' + disappearLabel(roomTtl(room.id)) : '';
+        $('threadSub').innerHTML = `${livePart}E2E · ${(room.memberIds || []).length} members · v${escapeHtml(String(room.keyVersion))}${escapeHtml(muted)}${escapeHtml(bioSnippet)}${escapeHtml(ttlHint)}`;
       }
+
+      // ───────── disappearing messages ─────────
+      // A message can carry ttlMs and expiresAt (= send time + ttl). The sender's copy is removed at expiresAt.
+      // A received copy starts its clock when it is first viewed: it goes at expiresAt, but never sooner than
+      // 10 s after it was read, so a message that arrived while you were away is not gone before you see it.
+      const DISAPPEAR_OPTIONS = [[0, 'Off'], [10000, '10 seconds'], [3600000, '1 hour'], [86400000, '24 hours']];
+      const disappearLabel = (ms) => (DISAPPEAR_OPTIONS.find(o => o[0] === ms) || [0, ms ? Math.round(ms / 1000) + ' s' : 'Off'])[1];
+      state.hasExpiring = false;
+      function roomTtl(roomId) {
+        const v = getRoomPrefs(roomId).disappearMs;
+        return Number.isFinite(v) ? v : (Number(state.settings.disappearMs) || 0);
+      }
+      function stampExpiry(msg) {
+        if (msg.expiresAt) return msg;
+        const ttl = roomTtl(msg.roomId);
+        if (ttl > 0) { msg.ttlMs = ttl; msg.expiresAt = Date.now() + ttl; state.hasExpiring = true; }
+        return msg;
+      }
+      const sanitizeExpiry = (m) => {
+        const ttl = Number(m.ttlMs), exp = Number(m.expiresAt);
+        if (!(ttl >= 1000 && ttl <= 7 * 86400000) || !Number.isFinite(exp)) { delete m.ttlMs; delete m.expiresAt; delete m.readAt; }
+        else { m.ttlMs = ttl; m.expiresAt = exp; if (m.senderId !== state.identity?.userId) delete m.readAt; }
+        return m;
+      };
+      function isExpired(m, now) {
+        if (!m || !m.expiresAt) return false;
+        if (m.senderId !== state.identity.userId && !m.readAt) return false;
+        return now >= m.expiresAt;
+      }
+      function armExpiryOnRead(roomId) {
+        if (!state.identity || !roomId) return;
+        const now = Date.now(); let changed = false;
+        for (const m of state.rawMessages[roomId] || []) {
+          if (m.senderId === state.identity.userId || !m.ttlMs || m.readAt || m.deleted) continue;
+          m.readAt = now;
+          m.expiresAt = Math.max(Number(m.expiresAt) || 0, now + Math.min(Number(m.ttlMs) || 0, 10000));
+          saveMsgToLocalCache(m);
+          const d = (state.messagesByRoom[roomId] || []).find(x => x.id === m.id);
+          if (d) { d.readAt = m.readAt; d.expiresAt = m.expiresAt; }
+          changed = true;
+        }
+        if (changed) refreshExpiryBadges();
+      }
+      function purgeExpired() {
+        if (!state.identity || !state.hasExpiring) return;
+        const now = Date.now();
+        const store = loadLocalStore();
+        const doomed = [];
+        const rooms = new Set([...Object.keys(store.messages || {}), ...Object.keys(state.rawMessages)]);
+        for (const rid of rooms) {
+          const seen = new Set();
+          for (const m of [...(store.messages[rid] || []), ...(state.rawMessages[rid] || [])]) {
+            if (!seen.has(m.id) && isExpired(m, now)) { seen.add(m.id); doomed.push({ roomId: rid, id: m.id }); }
+          }
+        }
+        if (!doomed.length) return;
+        const gone = {};
+        for (const d of doomed) {
+          (gone[d.roomId] = gone[d.roomId] || new Set()).add(d.id);
+          if (!store.deletedIds[d.roomId]) store.deletedIds[d.roomId] = {};
+          store.deletedIds[d.roomId][d.id] = 'me';   // also stops a relay or mailbox copy from bringing it back
+          if (!state.deletedByRoom[d.roomId]) state.deletedByRoom[d.roomId] = {};
+          state.deletedByRoom[d.roomId][d.id] = 'me';
+          if (store.reactions?.[d.roomId]) delete store.reactions[d.roomId][d.id];
+          delete state.receipts[d.id];
+          mediaVault.del(d.id);
+        }
+        for (const [rid, ids] of Object.entries(gone)) {
+          if (Array.isArray(store.messages[rid])) store.messages[rid] = store.messages[rid].filter(m => !ids.has(m.id));
+          if (Array.isArray(state.rawMessages[rid])) state.rawMessages[rid] = state.rawMessages[rid].filter(m => !ids.has(m.id));
+          if (Array.isArray(state.messagesByRoom[rid])) state.messagesByRoom[rid] = state.messagesByRoom[rid].filter(m => !ids.has(m.id));
+        }
+        saveLocalStore(store);
+        scheduleReceiptsSave();
+        renderRooms();
+        if (gone[state.activeRoomId]) renderMessages(true);
+      }
+      function expiryText(m) {
+        const mine = m.senderId === state.identity?.userId;
+        if (!mine && !m.readAt) return '⏳ ' + disappearLabel(m.ttlMs) + ' after reading';
+        const left = Math.max(0, Math.ceil(((m.expiresAt || 0) - Date.now()) / 1000));
+        if (left >= 86400) return '⏳ ' + Math.ceil(left / 86400) + 'd';
+        if (left >= 3600) return '⏳ ' + Math.ceil(left / 3600) + 'h';
+        if (left >= 60) return '⏳ ' + Math.ceil(left / 60) + 'm';
+        return '⏳ ' + left + 's';
+      }
+      function refreshExpiryBadges() {
+        const badges = $('messagesList').querySelectorAll('.exp-badge');
+        if (!badges.length) return;
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        const byId = new Map(((room && state.messagesByRoom[room.id]) || []).map(x => [x.id, x]));
+        for (const b of badges) { const m = byId.get(b.dataset.msgId); if (m) b.textContent = expiryText(m); }
+      }
+      function scanForExpiring() {
+        try {
+          const store = loadLocalStore();
+          for (const list of Object.values(store.messages || {})) if (list.some(m => m.expiresAt)) { state.hasExpiring = true; return; }
+        } catch {}
+      }
+      setInterval(() => { if (appVisible() && state.hasExpiring) purgeExpired(); }, 5000);
+      setInterval(() => { if (appVisible() && state.hasExpiring) refreshExpiryBadges(); }, 1000);
 
       // ───────── delivery status (Sent / Delivered / Seen / Not delivered) ─────────
       // The relay is a public broker with no message storage, so delivery is confirmed by the
@@ -4074,7 +4180,8 @@
         sent: '✓ Sent',
         delivered: '✓✓ Delivered · Unseen',
         seen: '✓✓ Seen',
-        failed: '⚠ Not delivered · Tap to retry'
+        failed: '⚠ Not delivered · Tap to retry',
+        queued: '🕓 Waiting for connection'
       };
 
       function loadReceipts() {
@@ -4106,6 +4213,7 @@
         const me = state.identity.userId;
         const others = (room.memberIds || []).filter(id => id !== me);
         if (others.length === 0) return 'saved';
+        if (state.outbox.some(o => o.id === m.id)) return 'queued';
         if (state.transport === 'offline') return 'sent';
         const levels = others.map(id => receiptLevel(m.id, id));
         const min = Math.min(...levels);
@@ -4129,6 +4237,12 @@
         const meta = document.createElement('span');
         meta.textContent = `${fmtTime(m.createdAt)} · ${m.verified ? 'Verified' : 'Unverified'}`;
         foot.appendChild(meta);
+        if (m.expiresAt && !m.deleted) {
+          const eb = document.createElement('span');
+          eb.className = 'exp-badge'; eb.dataset.msgId = m.id; eb.textContent = expiryText(m);
+          eb.title = 'Disappearing message';
+          foot.append(document.createTextNode(' · '), eb);
+        }
         if (!showsStatus(m)) return;
         const st = ownMsgStatus(m, room);
         foot.dataset.st = st;
@@ -4190,7 +4304,7 @@
       }
 
       function markRoomSeen(roomId) {
-        if (viewingRoom(roomId)) { sendReceipts(roomId, state.rawMessages[roomId] || [], 2); if (nat()) natCall('clearRoom', roomId); }
+        if (viewingRoom(roomId)) { sendReceipts(roomId, state.rawMessages[roomId] || [], 2); armExpiryOnRead(roomId); if (nat()) natCall('clearRoom', roomId); }
       }
 
       // Receipts are fire-and-forget over a public broker, and Android freezes a backgrounded
@@ -4224,6 +4338,7 @@
           state.mqtt.publish(`${MESH_PREFIX}/rooms/${roomId}/sig`, { type: 'room:sync_req', roomId, fromUserId: state.identity.userId }, false);
         }
         pollReceipts(true);
+        flushOutbox();
       }
       Ticker.start(() => pollReceipts(false), 4000);
 
@@ -4250,6 +4365,9 @@
       }
 
       function applyIncomingReceipt(d) {
+        try {
+          if ((Number(d.level) || 0) >= 1) for (const id of d.msgIds || []) if (state.stashed.has(id)) clearMailboxEntry(d.userId, id);
+        } catch {}
         const uid = d && (d.userId || d.fromUserId);
         if (!uid || uid === state.identity.userId || !Array.isArray(d.msgIds)) return;
         const room = state.rooms.find(r => r.id === d.roomId);
@@ -4403,6 +4521,61 @@
       setInterval(() => { if (appVisible() && Object.keys(state.typingShown).length) sweepTyping(); }, 1000);
       setInterval(() => { if (appVisible()) refreshAllOwnStatuses(); }, 4000);
 
+      // ───────── offline delivery: mailbox on the relays + local outbox ─────────
+      // The public brokers do not keep ordinary messages, so a message sent while the other phone is offline
+      // used to vanish. Now every small message is ALSO stored on the relays as a retained message in the
+      // recipient's mailbox (inbox/<id>/q/<msgId>). The recipient collects it whenever they next connect and
+      // clears it; the sender clears it too once a delivery receipt comes back. Big files are not stored there
+      // (relays limit retained size) and still go out when the other phone comes online while we are connected.
+      // If OUR connection is down when sending, the message waits in a local outbox and goes out on reconnect.
+      const MAILBOX_MAX_CHARS = 120000;
+      const OUTBOX_KEY = 'sotto_outbox_v1';
+      const mailboxTopic = (uid, msgId) => `${MESH_PREFIX}/inbox/${uid}/q/${msgId}`;
+      function loadOutbox() { try { const a = JSON.parse(safeStorage.get(OUTBOX_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
+      function saveOutbox() { try { safeStorage.set(OUTBOX_KEY, JSON.stringify(state.outbox.slice(-200))); } catch {} }
+      state.outbox = loadOutbox();
+      state.stashed = new Set();
+      function stashForOffline(m) {
+        try {
+          const room = state.rooms.find(r => r.id === m.roomId);
+          if (!room || !state.mqtt || m.senderId !== state.identity.userId) return;
+          const pkt = { type: 'message:new', message: m };
+          if (JSON.stringify(pkt).length > MAILBOX_MAX_CHARS) return;
+          for (const uid of room.memberIds || []) {
+            if (uid === state.identity.userId) continue;
+            state.mqtt.publish(mailboxTopic(uid, m.id), pkt, true);
+          }
+          state.stashed.add(m.id);
+        } catch {}
+      }
+      function clearMailboxEntry(uid, msgId) {
+        try { if (state.mqtt?.ws?.readyState === WebSocket.OPEN) state.mqtt.publish(mailboxTopic(uid, msgId), '', true); } catch {}
+      }
+      // Send now if connected; otherwise keep the message, show it, and send it when the connection is back.
+      function publishMessage(msg) {
+        stampExpiry(msg);
+        if (sendSignal({ type: 'message:send', message: msg })) return 'sent';
+        if (!state.outbox.some(o => o.id === msg.id)) state.outbox.push({ id: msg.id, roomId: msg.roomId });
+        saveOutbox();
+        try { saveMsgToLocalCache(msg); } catch {}
+        ingestIncomingMessage(msg, true);
+        reconnectRelay(state.identity);
+        return 'queued';
+      }
+      function flushOutbox() {
+        if (!state.outbox.length || state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
+        const store = loadLocalStore();
+        const keep = [];
+        for (const o of state.outbox) {
+          const m = (state.rawMessages[o.roomId] || store.messages[o.roomId] || []).find(x => x.id === o.id);
+          if (!m || m.deleted) continue;
+          if (sendSignal({ type: 'message:send', message: m })) state.retryAt[m.id] = Date.now(); else keep.push(o);
+        }
+        state.outbox = keep;
+        saveOutbox();
+        refreshAllOwnStatuses();
+      }
+
       function sendSignal(payload) {
         if (state.transport === 'http') {
           if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -4416,6 +4589,7 @@
             // A resend of a message we already hold must not be re-ingested.
             const m = payload.message;
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${m.roomId}/msg`, { type: 'message:new', message: m }, false);
+            if (!state.stashed.has(m.id)) stashForOffline(m);
             ingestIncomingMessage(m, true);
             return true;
           }
@@ -5258,17 +5432,18 @@
         syncTypingBubble(room.id);
       }
 
+      let voiceRate = 1; // the speed you last picked carries over to the next voice note
       function buildVoicePlayer(url, durationMs) {
         const div = document.createElement('div');
         div.className = 'voice-player';
         const audio = new Audio(url);
         let dur = durationMs ? durationMs / 1000 : 0;
-        let rate = 1;
+        let rate = voiceRate;
         div.innerHTML = `
           <button type="button" class="voice-play-btn" aria-label="Play voice note">${ICON_PLAY}</button>
           <div class="voice-track">
             <div class="voice-bar"><div class="voice-fill"></div></div>
-            <div class="voice-meta mono"><span class="v-time">${fmtSec(dur)}</span><button type="button" class="v-rate">1x</button></div>
+            <div class="voice-meta mono"><span class="v-time">${fmtSec(dur)}</span><button type="button" class="v-rate" aria-label="Playback speed" title="Playback speed">${voiceRate}x</button></div>
           </div>
         `;
         const playBtn = div.querySelector('.voice-play-btn');
@@ -5286,9 +5461,12 @@
           if (audio.paused) { audio.playbackRate = rate; audio.play().catch(() => {}); playBtn.innerHTML = ICON_PAUSE; }
           else { audio.pause(); playBtn.innerHTML = ICON_PLAY; }
         };
+        try { audio.preservesPitch = true; audio.webkitPreservesPitch = true; } catch {}
+        audio.playbackRate = rate;
         rBtn.onclick = () => {
           rate = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
-          audio.playbackRate = rate;
+          voiceRate = rate;
+          audio.playbackRate = rate;   // takes effect immediately, also while playing
           rBtn.textContent = rate + 'x';
         };
         bar.onclick = (e) => {
@@ -5300,6 +5478,7 @@
       }
 
       async function deliverOfflineMessage(msg) {
+        stampExpiry(msg);
         saveMsgToLocalCache(msg);
         try { localBus?.postMessage({ type: 'message:new', message: msg }); } catch {}
         await ingestIncomingMessage(msg, true);
@@ -5412,15 +5591,11 @@
             showNotice(kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
             return;
           }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            showNotice('Relay disconnected. Reconnecting...');
-            reconnectRelay(state.identity);
-            return;
-          }
+          const how = publishMessage(msg);
           inp.value = '';
           clearReplyTarget();
           resizeMsgInput();
-          showNotice(kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
+          showNotice(how === 'queued' ? 'No connection: it will send when you are back online' : kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
         } catch (err) {
           showNotice(err.message || 'Failed to encrypt attachment.');
         }
@@ -5454,7 +5629,7 @@
           ts: msg.createdAt || Date.now()
         });
       }
-      async function quickReply(roomId, text, attempt = 0) {
+      async function quickReply(roomId, text) {
         const room = state.rooms.find(r => r.id === roomId);
         text = String(text || '').trim();
         if (!room || !text || !state.identity) return false;
@@ -5465,10 +5640,7 @@
           const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify({ text })), aad, state.identity.ecdsaPrivateKey);
           const msg = { id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), roomId: room.id, senderId: state.identity.userId, kind: 'text', ...enc, keyVersion: room.keyVersion, createdAt: Date.now() };
           if (localOnly(room.id)) { await deliverOfflineMessage(msg); return true; }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            if (attempt < 6) { reconnectRelay(state.identity); setTimeout(() => quickReply(roomId, text, attempt + 1), 2500); }
-            return false;
-          }
+          publishMessage(msg); // queued in the outbox if the connection is down
           sendReceipts(roomId, state.rawMessages[roomId] || loadLocalStore().messages[roomId] || [], 2); // replying means it was read
           return true;
         } catch { return false; }
@@ -5511,6 +5683,7 @@
       function onAppResumed() {
         if (nativeNotifyInit) window.sottoNotifDrain();
         try { expireStalePresence(); } catch {}
+        try { purgeExpired(); } catch {}
       }
       window.addEventListener('focus', onAppResumed);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) onAppResumed(); });
@@ -5540,11 +5713,7 @@
             await deliverOfflineMessage(msg);
             return;
           }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            showNotice('Relay disconnected. Reconnecting...');
-            reconnectRelay(state.identity);
-            return;
-          }
+          if (publishMessage(msg) === 'queued') showNotice('No connection: it will send when you are back online');
           inp.value = '';
           stopTyping();
           clearReplyTarget();
@@ -5620,8 +5789,8 @@
                 clearReplyTarget();
                 if (localOnly(msg.roomId)) {
                   await deliverOfflineMessage(msg);
-                } else if (!sendSignal({ type: 'message:send', message: msg })) {
-                  showNotice('Relay disconnected. Voice note was not sent.');
+                } else if (publishMessage(msg) === 'queued') {
+                  showNotice('No connection: the voice note will send when you are back online');
                 }
               } catch (err) {
                 showNotice(err.message || 'Failed to send voice note.');
@@ -6220,7 +6389,10 @@
           const rec = document.createElement('button');
           rec.type = 'button'; rec.className = 'btn-primary'; rec.style.flex = '1 1 100%'; rec.textContent = 'Recovery code & file';
           rec.onclick = () => openRecoveryKit();
-          btns.append(rec, qrShareBtn, exp, rst);
+          const lnk = document.createElement('button');
+          lnk.type = 'button'; lnk.className = 'btn-outline'; lnk.style.flex = '1 1 100%'; lnk.textContent = 'Link new device (scan QR)';
+          lnk.onclick = () => openQrModal('scan', 'link');
+          btns.append(rec, lnk, qrShareBtn, exp, rst);
           keyBox.appendChild(btns);
           body.appendChild(keyBox);
         });
@@ -6526,6 +6698,15 @@
               ));
               panel.appendChild(notifGroup);
 
+              const disGroup = document.createElement('div');
+              disGroup.className = 'setting-group';
+              disGroup.appendChild(makeDisappearRow(prefs.disappearMs, (v) => {
+                setRoomPrefs(room.id, { disappearMs: v });
+                updateThreadHeader(room);
+                showNotice(v === undefined ? 'Using your default timer' : v ? 'Messages you send here will disappear after ' + disappearLabel(v) : 'Disappearing messages off');
+              }, 'Default (' + disappearLabel(Number(state.settings.disappearMs) || 0) + ')'));
+              panel.appendChild(disGroup);
+
               const actions = document.createElement('div');
               actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
               const setDefBtn = document.createElement('button');
@@ -6688,6 +6869,25 @@
         refresh();
         g.append(notif.row, batt.row, bgRow, test.row);
         return g;
+      }
+
+      function makeDisappearRow(current, onChange, inheritLabel) {
+        const row = document.createElement('div'); row.className = 'setting-row';
+        const info = document.createElement('div'); info.className = 'setting-info';
+        const t = document.createElement('div'); t.className = 'setting-title'; t.textContent = 'Disappearing messages';
+        const d = document.createElement('div'); d.className = 'setting-desc';
+        d.textContent = 'New messages you send are removed from both phones after this time (a received one starts counting when it is read)';
+        info.append(t, d);
+        const sel = document.createElement('select');
+        sel.setAttribute('aria-label', 'Disappearing messages timer');
+        sel.style.cssText = 'height:36px;padding:0 8px;flex:none;max-width:46%';
+        const opts = inheritLabel ? [['', inheritLabel], ...DISAPPEAR_OPTIONS] : DISAPPEAR_OPTIONS;
+        for (const [v, label] of opts) { const o = document.createElement('option'); o.value = String(v); o.textContent = label; sel.appendChild(o); }
+        sel.value = current === undefined || current === null ? '' : String(current);
+        if (!inheritLabel && sel.value === '') sel.value = '0';
+        sel.onchange = () => onChange(sel.value === '' ? undefined : Number(sel.value));
+        row.append(info, sel);
+        return row;
       }
 
       function buildCallRelayGroup() {
@@ -7068,6 +7268,7 @@
                 (val) => { if (!val) stopTyping(); saveSettings({ ...state.settings, shareTyping: val }); }
               ));
 
+              pGroup.appendChild(makeDisappearRow(Number(s.disappearMs) || 0, (v) => { saveSettings({ ...state.settings, disappearMs: v || 0 }); const r = state.rooms.find(x => x.id === state.activeRoomId); if (r) updateThreadHeader(r); }, ''));
               panel.append(pGroup, exGroup, buildCallRelayGroup());
             }
           };
@@ -7648,9 +7849,137 @@
         };
       }
 
-      function openQrModal(initialTab = 'show') {
+      // ───────── QR device linking ─────────
+      // New phone (B): makes a throw-away ECDH P-256 key pair and a random session id, and shows them as a QR code.
+      // Signed-in phone (A): scans it, derives a shared AES-256-GCM key with its own throw-away key pair, encrypts the
+      // identity and sends it to B over a one-time relay topic. The relay only ever sees ciphertext.
+      const LINK_TTL_MS = 5 * 60 * 1000;
+      const linkTopic = (sid) => `${MESH_PREFIX}/link/${sid}`;
+      const isLinkSession = (sid) => typeof sid === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(sid);
+      const u8ToB64Url = (u8) => b2b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const b64UrlToU8 = (t) => { const x = String(t).replace(/-/g, '+').replace(/_/g, '/'); return b642b(x + '==='.slice((x.length + 3) % 4)); };
+      async function linkKey(privKey, peerRawB64) {
+        const raw = b64UrlToU8(peerRawB64);
+        if (raw.length !== 65 || raw[0] !== 4) throw new Error('Bad link key.');
+        const pub = await crypto.subtle.importKey('raw', raw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        return crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, privKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      }
+      async function makeLinkRequest() {
+        const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+        const tempPub = u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)));
+        const sessionId = u8ToB64Url(crypto.getRandomValues(new Uint8Array(18)));
+        return { tempPriv: kp.privateKey, tempPub, sessionId, qr: JSON.stringify({ type: 'SOTTO_LINK_REQ', sessionId, tempPub }) };
+      }
+      function parseLinkRequest(raw) {
+        const t = String(raw || '').trim();
+        if (t[0] !== '{') return null;
+        try {
+          const o = JSON.parse(t);
+          if (o?.type !== 'SOTTO_LINK_REQ' || !isLinkSession(o.sessionId) || typeof o.tempPub !== 'string') return null;
+          const pk = b64UrlToU8(o.tempPub);
+          if (pk.length !== 65 || pk[0] !== 4) return null;
+          return { sessionId: o.sessionId, tempPub: o.tempPub };
+        } catch { return null; }
+      }
+      // Phone A: encrypt the identity for the scanning phone and publish it
+      async function sendLinkBundle(req) {
+        if (!state.identity) throw new Error('Sign in first.');
+        const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+        const key = await linkKey(eph.privateKey, req.tempPub);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const aad = new TextEncoder().encode('sotto-link|' + req.sessionId);
+        const bundle = JSON.stringify({ identity: state.identity, ts: Date.now() });
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(bundle));
+        const msg = {
+          type: 'link:bundle', sessionId: req.sessionId,
+          pub: u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey))),
+          iv: b2b64(iv), ct: b2b64(new Uint8Array(ct))
+        };
+        const mesh = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnka_' + Math.random().toString(36).slice(2, 8));
+        try {
+          await mesh.connect(4500, 800);
+          if (!mesh.publish(linkTopic(req.sessionId), msg, true)) throw new Error('Could not reach the relay.');
+          await new Promise((r) => setTimeout(r, 1500));
+        } finally { mesh.close(); }
+      }
+      // Phone B: decrypt a bundle, returns the identity
+      async function openLinkBundle(msg, req) {
+        if (!msg || msg.type !== 'link:bundle' || msg.sessionId !== req.sessionId) throw new Error('Not for this session.');
+        const key = await linkKey(req.tempPriv, msg.pub);
+        const aad = new TextEncoder().encode('sotto-link|' + req.sessionId);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b642b(msg.iv), additionalData: aad }, key, b642b(msg.ct));
+        const out = JSON.parse(new TextDecoder().decode(pt));
+        const id = out?.identity;
+        if (!id || !id.userId || !id.ecdhPrivateKey || !id.ecdsaPrivateKey || !id.handle) throw new Error('Bad identity.');
+        return id;
+      }
+      async function openLinkDeviceModal() {
+        let mesh = null, req = null, timer = null, tick = null, done = false;
+        const stop = () => { done = true; clearTimeout(timer); clearInterval(tick); try { mesh?.close(); } catch {} mesh = null; };
+        openModal('Link this phone', 'Scan this code with a phone that is already signed in to Sotto', (body) => {
+          activeModalCleanup = stop;
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;align-items:center';
+          const frame = document.createElement('div'); frame.className = 'qr-frame';
+          const canvas = document.createElement('canvas'); frame.appendChild(canvas);
+          const status = document.createElement('div');
+          status.id = 'linkStatus'; status.style.cssText = 'font-size:13px;color:var(--muted);text-align:center';
+          const how = document.createElement('div');
+          how.style.cssText = 'font-size:12px;color:var(--muted);text-align:center';
+          how.textContent = 'On your other phone: Profile > Link new device (scan QR). Your keys travel encrypted straight between the two phones.';
+          const again = document.createElement('button');
+          again.type = 'button'; again.className = 'btn-outline'; again.textContent = 'New code'; again.classList.add('hidden');
+          wrap.append(frame, status, how, again);
+          body.appendChild(wrap);
+
+          const begin = async () => {
+            stop(); done = false; again.classList.add('hidden');
+            status.textContent = 'Preparing…';
+            try { req = await makeLinkRequest(); } catch { status.textContent = 'This browser cannot do secure linking.'; return; }
+            renderQrToCanvas(canvas, req.qr);
+            const startedAt = Date.now();
+            const expire = () => { stop(); status.dataset.waiting = ''; status.textContent = 'Code expired.'; again.classList.remove('hidden'); };
+            tick = setInterval(() => {
+              const left = Math.max(0, Math.ceil((LINK_TTL_MS - (Date.now() - startedAt)) / 1000));
+              if (!done && status.dataset.waiting) status.textContent = `Waiting for the other phone… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+            }, 1000);
+            timer = setTimeout(expire, LINK_TTL_MS);
+            try {
+              const m = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnkb_' + Math.random().toString(36).slice(2, 8));
+              mesh = m;
+              await m.connect(5000, 1000);
+              if (done) { m.close(); return; }
+              m.onMessage = async (t, pl) => {
+                if (done || t !== linkTopic(req.sessionId) || !pl) return;
+                let msg; try { msg = JSON.parse(pl); } catch { return; }
+                try {
+                  const id = await openLinkBundle(msg, req);
+                  if (done) return;
+                  done = true; status.dataset.waiting = '';
+                  status.textContent = 'Linked. Opening your account…';
+                  try { m.publish(linkTopic(req.sessionId), '', true); } catch {}   // clear the one-time message
+                  safeStorage.set(IDENTITY_KEY, JSON.stringify(id));
+                  setTimeout(() => { stop(); location.reload(); }, 400);
+                } catch { /* not our message: keep waiting */ }
+              };
+              m.subscribe(linkTopic(req.sessionId));
+              status.dataset.waiting = '1';
+              status.textContent = 'Waiting for the other phone…';
+            } catch {
+              status.dataset.waiting = '';
+              status.textContent = 'Could not reach the relay. Check your internet and try again.';
+              again.classList.remove('hidden');
+            }
+          };
+          again.onclick = begin;
+          begin();
+        });
+      }
+
+      function openQrModal(initialTab = 'show', scanMode = 'contact') {
         if (!state.identity) return;
         let activeTab = initialTab;
+        let linkMode = scanMode === 'link';
         let camStream = null;
         let scanLoopTimer = null;
         let scanFacing = 'environment';
@@ -7671,12 +8000,14 @@
           activeModalCleanup = stopScanner;
 
           const tabs = document.createElement('div');
-          tabs.className = 'modal-tabs two-tabs';
+          tabs.className = 'modal-tabs';
           const showTab = document.createElement('button');
           showTab.type = 'button'; showTab.className = 'modal-tab'; showTab.textContent = 'My QR Code';
           const scanTab = document.createElement('button');
           scanTab.type = 'button'; scanTab.className = 'modal-tab'; scanTab.textContent = 'Scan QR Code';
-          tabs.append(showTab, scanTab);
+          const linkTab = document.createElement('button');
+          linkTab.type = 'button'; linkTab.className = 'modal-tab'; linkTab.textContent = 'Scan Link QR';
+          tabs.append(showTab, scanTab, linkTab);
 
           const panel = document.createElement('div');
           panel.style.cssText = 'display:flex;flex-direction:column;gap:14px';
@@ -7684,12 +8015,21 @@
 
           const syncTabs = () => {
             showTab.classList.toggle('active', activeTab === 'show');
-            scanTab.classList.toggle('active', activeTab === 'scan');
+            scanTab.classList.toggle('active', activeTab === 'scan' && !linkMode);
+            linkTab.classList.toggle('active', activeTab === 'scan' && linkMode);
           };
 
           const handleDecodedPayload = async (rawText) => {
             const raw = String(rawText || '').trim();
             if (!raw) return false;
+            const linkReq = parseLinkRequest(raw);
+            if (linkReq) {
+              stopScanner();
+              scannedResult = { kind: 'link', req: linkReq };
+              renderPanel();
+              return true;
+            }
+            if (linkMode) { showNotice('That is not a Sotto link code. Open "Link this phone" on the new phone.'); return false; }
             try {
               const user = decodeContactCode(raw);
               if (user.id === state.identity.userId) {
@@ -7820,6 +8160,27 @@
 
           const renderScanTab = async () => {
             stopScanner();
+            if (scannedResult?.kind === 'link') {
+              const lc = document.createElement('div');
+              lc.className = 'qr-result-card';
+              lc.style.cssText = 'display:flex;flex-direction:column;gap:10px';
+              const h = document.createElement('div'); h.style.cssText = 'font-size:15px;font-weight:700'; h.textContent = 'Link a new phone?';
+              const d = document.createElement('div'); d.style.cssText = 'font-size:13px;color:var(--muted)';
+              d.textContent = `This gives that phone full access to your account (@${state.identity.handle}) and your keys. Only continue if it is your own phone and you are holding it right now.`;
+              const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
+              const go = document.createElement('button'); go.type = 'button'; go.id = 'linkGoBtn'; go.className = 'btn-primary'; go.style.flex = '1'; go.textContent = 'Link phone';
+              const no = document.createElement('button'); no.type = 'button'; no.className = 'btn-outline'; no.textContent = 'Cancel';
+              go.onclick = async () => {
+                go.disabled = true; go.textContent = 'Sending…';
+                try { await sendLinkBundle(scannedResult.req); closeModal(); showNotice('Sent. The other phone is opening your account.'); }
+                catch (err) { go.disabled = false; go.textContent = 'Link phone'; showNotice(err.message || 'Could not link. Try again.'); }
+              };
+              no.onclick = () => { scannedResult = null; renderPanel(); };
+              row.append(go, no);
+              lc.append(h, d, row);
+              panel.appendChild(lc);
+              return;
+            }
             if (scannedResult?.kind === 'contact') {
               const u = scannedResult.user;
               const resCard = document.createElement('div');
@@ -7924,7 +8285,7 @@
             const pasteRow = document.createElement('div');
             pasteRow.style.cssText = 'display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--border)';
             const pasteInp = document.createElement('input');
-            pasteInp.placeholder = 'Or paste SOTTO1: / SOTTO2: code';
+            pasteInp.placeholder = linkMode ? 'Or paste the link code' : 'Or paste SOTTO1: / SOTTO2: code';
             pasteInp.className = 'mono';
             pasteInp.style.cssText = 'flex:1;min-width:0;height:40px;padding:0 12px;font-size:12px';
             const pasteAddBtn = document.createElement('button');
@@ -7984,7 +8345,7 @@
                 status.textContent = 'Live scanner unavailable here. Use "Scan QR image" or paste a code below.';
                 return;
               }
-              status.textContent = 'Point camera at a friend’s Sotto QR code';
+              status.textContent = linkMode ? 'Point camera at the QR code shown on the new phone' : 'Point camera at a friend’s Sotto QR code';
               const tick = async () => {
                 if (!camStream || activeTab !== 'scan' || scannedResult) return;
                 if (!scanningBusy && video.readyState >= 2) {
@@ -8015,7 +8376,8 @@
           };
 
           showTab.onclick = () => { activeTab = 'show'; scannedResult = null; renderPanel(); };
-          scanTab.onclick = () => { activeTab = 'scan'; scannedResult = null; renderPanel(); };
+          scanTab.onclick = () => { activeTab = 'scan'; linkMode = false; scannedResult = null; renderPanel(); };
+          linkTab.onclick = () => { activeTab = 'scan'; linkMode = true; scannedResult = null; renderPanel(); };
           renderPanel();
         });
       }
@@ -8503,6 +8865,13 @@
               await upsertRoom(obj);
               return;
             }
+            if (topic.includes('/inbox/') && topic.includes('/q/')) {
+              if (obj && obj.type === 'message:new' && obj.message) {
+                await handleRelayEvent(obj);
+                if (state.seenMsgIds.has(obj.message.id)) clearMailboxEntry(state.identity.userId, obj.message.id);
+              }
+              return;
+            }
             await handleRelayEvent(obj);
           };
 
@@ -8520,6 +8889,7 @@
           client.onClose = scheduleMqttReconnect;
 
           client.subscribe(`${MESH_PREFIX}/inbox/${id.userId}`);
+          client.subscribe(`${MESH_PREFIX}/inbox/${id.userId}/q/+`); // messages sent while we were offline
 
           const cachedRooms = Object.values(store.rooms)
             .filter(r => (r.memberIds || []).includes(id.userId))
@@ -8531,6 +8901,7 @@
           startPresenceLoop();
           setTimeout(resyncAfterWake, 1500);
           setTimeout(initNativeNotify, 2500);
+          scanForExpiring();
         })();
         try {
           return await mqttConnectPromise;
@@ -8920,6 +9291,7 @@
         finally { btn.disabled = false; btn.textContent = 'Recover account'; }
       };
       $('forgotBtn').onclick = () => $('importInput').click();
+      $('linkDeviceBtn').onclick = () => openLinkDeviceModal();
 
       // ── encrypted chat-list snapshot ──
       const ACCOUNT_SNAPSHOT_LIMIT = 110000; // characters; relays reject very large retained messages
