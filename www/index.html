@@ -4648,11 +4648,12 @@
           return false;
         }
         if (state.transport === 'mqtt' && state.mqtt?.ws?.readyState === WebSocket.OPEN) {
+          if (payload.type === 'call:start') pushWake(payload.roomId, 'call', payload.mode);
           if (payload.type === 'message:send' && payload.message) {
             // A resend of a message we already hold must not be re-ingested.
             const m = payload.message;
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${m.roomId}/msg`, { type: 'message:new', message: m }, false);
-            if (!state.stashed.has(m.id)) stashForOffline(m);
+            if (!state.stashed.has(m.id)) { stashForOffline(m); pushWake(m.roomId, 'message'); }
             ingestIncomingMessage(m, true);
             return true;
           }
@@ -6336,14 +6337,53 @@
         let asked = false; try { asked = localStorage.getItem('sotto_perm_asked_v1') === '1'; } catch {}
         if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
         window.sottoNotifDrain();
+        setTimeout(pushRegisterIfNeeded, 3000);
       }
       // Native pokes sottoNotifDrain itself when an action arrives; this is only a slow safety net, and
       // coming back to the app drains at once (see the visibility/focus hooks).
       setInterval(() => { if (nativeNotifyInit && appVisible()) window.sottoNotifDrain(); }, 20000);
+      // ───────── push wake-ups (Firebase Cloud Messaging through your Supabase function) ─────────
+      // Set PUSH_ENDPOINT to the URL of the deployed "push" function (see README). Empty = push is off and
+      // nothing is sent anywhere. A push carries no message text, only "message"/"call" and the chat id.
+      const PUSH_ENDPOINT = '';
+      const PUSH_REG_KEY = 'sotto_push_reg_v1';
+      let pushRegBusy = false;
+      const pushPost = (body) => fetch(PUSH_ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+      async function pushRegisterIfNeeded() {
+        if (!PUSH_ENDPOINT || pushRegBusy || !state.identity || !nat() || !nat().fcmToken) return;
+        const token = natCall('fcmToken');
+        if (!token) return;
+        const mark = state.identity.userId + '|' + token;
+        let done = ''; try { done = localStorage.getItem(PUSH_REG_KEY) || ''; } catch {}
+        if (done === mark) return;
+        pushRegBusy = true;
+        try {
+          const ts = Date.now();
+          const sk = await crypto.subtle.importKey('jwk', state.identity.ecdsaPrivateKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+          const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, new TextEncoder().encode(`reg|${state.identity.userId}|${token}|${ts}`));
+          const r = await pushPost({ op: 'register', userId: state.identity.userId, token, ts, sig: b2b64(new Uint8Array(sig)), pub: { x: state.identity.ecdsaPublicKey.x, y: state.identity.ecdsaPublicKey.y } });
+          if (r.ok) { try { localStorage.setItem(PUSH_REG_KEY, mark); } catch {} }
+        } catch {} finally { pushRegBusy = false; }
+      }
+      const pushLast = new Map();
+      function pushWake(roomId, kind, mode) {
+        if (!PUSH_ENDPOINT || !state.identity) return;
+        const room = state.rooms.find(r => r.id === roomId);
+        if (!room || isNotesRoom(room) || room.localOnly) return;
+        const to = (room.memberIds || []).filter(id => id !== state.identity.userId);
+        if (!to.length) return;
+        const now = Date.now();
+        if (kind === 'message' && now - (pushLast.get(roomId) || 0) < 3000) return;
+        pushLast.set(roomId, now);
+        pushPost({ op: 'send', kind, room: roomId, to, mode: mode || 'audio' }).catch(() => {});
+      }
+      setInterval(() => { if (PUSH_ENDPOINT && nativeNotifyInit) pushRegisterIfNeeded(); }, 60000);
+
       function onAppResumed() {
         if (nativeNotifyInit) window.sottoNotifDrain();
         try { expireStalePresence(); } catch {}
         try { purgeExpired(); } catch {}
+        pushRegisterIfNeeded();
       }
       window.addEventListener('focus', onAppResumed);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) onAppResumed(); });
