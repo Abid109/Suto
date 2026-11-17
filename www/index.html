@@ -5177,7 +5177,7 @@
       // piece count) goes first so the chat shows the file straight away. The receiver stores pieces on disk
       // (IndexedDB), asks the sender again for any that went missing, and joins them once all have arrived.
       const BIG_CHUNK = 512 * 1024;
-      const BIG_MAX = 100 * 1024 * 1024;
+      const BIG_MAX = 200 * 1024 * 1024;
       const BIG_THRESHOLD = 3 * 1024 * 1024;
       const bigStore = (() => {
         let dbp = null;
@@ -5297,7 +5297,7 @@
       }
       // Receiver: store one piece, then join the file when every piece is here.
       async function onBigChunk(d) {
-        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > 400 || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
+        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > 410 || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
         if (d.senderId === state.identity.userId) return;
         if (!state.rooms.some(r => r.id === d.roomId)) return;
         if (isBlocked(d.senderId)) return;
@@ -5353,7 +5353,7 @@
         if (rec.got.size >= rec.n) { assembleBig(id); return; }
         if (rec.timer) return;
         rec.timer = setInterval(() => {
-          if (rec.done || rec.tries > 40) { clearInterval(rec.timer); return; }
+          if (rec.done || rec.tries > 300) { clearInterval(rec.timer); return; }
           if (Date.now() - rec.last < 9000) return;
           if (state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
           const missing = [];
