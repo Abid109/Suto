@@ -1710,7 +1710,8 @@
               <label for="acctName">Display name <span style="font-weight:400">(optional)</span></label>
               <input id="acctName" type="text" maxlength="48" placeholder="Shown to your contacts" />
             </div>
-            <p class="desc" style="font-size:12px;margin:0 0 12px">New here? Pick a username and password and it creates your account. On a new phone, enter the same ones to get the same account and your chats back. There is no password reset: nobody, including us, can recover a forgotten password.</p>
+            <p class="desc" style="font-size:12px;margin:0 0 12px">New here? Pick a username and password and it creates your account. On a new phone, enter the same ones to get the same account and your chats back. Your password cannot be reset by anyone, but if you made a recovery file and code (Profile > Recovery) you can get back in without it.</p>
+            <button id="forgotBtn" class="btn-outline" type="button" style="width:100%;margin-bottom:12px">Forgot password? Recover with recovery file</button>
           </div>
           <div id="setupErrBox" class="err-box hidden">
             <div id="setupErr" class="err-text"></div>
@@ -1725,8 +1726,18 @@
           </button>
           <button id="setupModeBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Sign in with an account (use it on any phone)</button>
         </form>
+        <div id="recoverBox" class="hidden" style="margin:12px 0;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-alt);display:flex;flex-direction:column;gap:8px">
+          <div style="font-size:13px;font-weight:600">Recovery code</div>
+          <div id="recoverFileName" style="font-size:12px;color:var(--muted)"></div>
+          <input id="recoverCode" class="mono" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" style="height:42px;padding:0 12px;font-size:14px;letter-spacing:.5px" />
+          <div id="recoverErr" class="err-text hidden"></div>
+          <div style="display:flex;gap:8px">
+            <button id="recoverGoBtn" class="btn-primary" type="button" style="flex:1">Recover account</button>
+            <button id="recoverCancelBtn" class="btn-outline" type="button">Cancel</button>
+          </div>
+        </div>
         <div class="divider-top">
-          <span style="font-size:12px;color:var(--muted)">Have a key backup?</span>
+          <span style="font-size:12px;color:var(--muted)">Have a key backup or recovery file?</span>
           <input id="importInput" type="file" accept="application/json,.json" class="hidden" />
           <button id="importBtn" class="btn-outline" type="button">
             <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -6187,6 +6198,7 @@
             <div style="font-size:12px;font-weight:600">Cryptographic Fingerprint</div>
             <div class="mono" style="font-size:12px;word-break:break-all">${escapeHtml(id.fingerprint)}</div>
             <div class="mono" style="font-size:11px;color:var(--muted);word-break:break-all">${escapeHtml(relayLabel)}</div>
+            <div style="font-size:12px;color:var(--muted)">The plain key backup holds your private keys unprotected: keep it private. The recovery file is locked with a code, so it is the safer one to store online.</div>
             <div style="font-size:12px;color:var(--muted)">${id.account ? 'Account: @' + escapeHtml(id.account.username) + '. Sign in with it on any phone to get this identity and your chats back.' : 'Quick-start identity: only on this phone. To use one on several phones or after reinstalling, log out and sign in with an account.'}</div>
           `;
           const btns = document.createElement('div');
@@ -6195,7 +6207,7 @@
           qrShareBtn.type = 'button'; qrShareBtn.className = 'btn-outline'; qrShareBtn.style.flex = '1'; qrShareBtn.textContent = 'Contact QR';
           qrShareBtn.onclick = () => openQrModal('show');
           const exp = document.createElement('button');
-          exp.type = 'button'; exp.className = 'btn-outline'; exp.style.flex = '1'; exp.textContent = 'Export key backup';
+          exp.type = 'button'; exp.className = 'btn-outline'; exp.style.flex = '1'; exp.textContent = 'Key backup (plain file)';
           exp.onclick = () => {
             const a = document.createElement('a');
             a.href = URL.createObjectURL(new Blob([JSON.stringify(state.identity, null, 2)], { type: 'application/json' }));
@@ -6205,7 +6217,10 @@
           const rst = document.createElement('button');
           rst.type = 'button'; rst.className = 'btn-outline'; rst.style.color = 'var(--danger)'; rst.textContent = 'Switch identity';
           rst.onclick = () => { safeStorage.remove(IDENTITY_KEY); location.reload(); };
-          btns.append(qrShareBtn, exp, rst);
+          const rec = document.createElement('button');
+          rec.type = 'button'; rec.className = 'btn-primary'; rec.style.flex = '1 1 100%'; rec.textContent = 'Recovery code & file';
+          rec.onclick = () => openRecoveryKit();
+          btns.append(rec, qrShareBtn, exp, rst);
           keyBox.appendChild(btns);
           body.appendChild(keyBox);
         });
@@ -8785,6 +8800,127 @@
         refreshSetupLabel();
       }
 
+      // ───────── recovery code + recovery file ─────────
+      // A random code (shown once, never stored) encrypts the whole identity into a file the user keeps.
+      // File + code restores the same account on any phone, with no server and no password.
+      const RECOVERY_ITER = 300000;
+      const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols: no I, O, 0, 1
+      function newRecoveryCode() {
+        const raw = crypto.getRandomValues(new Uint8Array(20));
+        let out = '';
+        for (let i = 0; i < 20; i++) { out += RECOVERY_ALPHABET[raw[i] & 31]; if (i % 4 === 3 && i < 19) out += '-'; }
+        return out;
+      }
+      const normalizeRecoveryCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      async function recoveryAesKey(code, salt, iter) {
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode('sotto-recovery-v1|' + normalizeRecoveryCode(code)), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', iterations: iter, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      }
+      async function makeRecoveryFile(identity, code) {
+        assertSubtleCrypto();
+        const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+        const key = await recoveryAesKey(code, salt, RECOVERY_ITER);
+        const aad = new TextEncoder().encode('sotto-recovery-v1|' + identity.userId);
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(JSON.stringify(identity))));
+        return {
+          kind: 'sotto-recovery', v: 1, userId: identity.userId, handle: identity.handle, displayName: identity.displayName,
+          account: identity.account ? identity.account.username : null, created: new Date().toISOString(),
+          note: 'Encrypted Sotto recovery file. It is useless without the recovery code you were shown when it was made.',
+          iter: RECOVERY_ITER, salt: b2b64(salt), iv: b2b64(iv), data: b2b64(ct)
+        };
+      }
+      async function openRecoveryFile(file, code) {
+        if (!file || file.kind !== 'sotto-recovery' || file.v !== 1) throw new Error('This is not a Sotto recovery file.');
+        if (normalizeRecoveryCode(code).length !== 20) throw new Error('The recovery code has 20 letters and numbers.');
+        try {
+          const key = await recoveryAesKey(code, b642b(file.salt), Math.min(Math.max(Number(file.iter) || RECOVERY_ITER, 100000), 2000000));
+          const aad = new TextEncoder().encode('sotto-recovery-v1|' + file.userId);
+          const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b642b(file.iv), additionalData: aad }, key, b642b(file.data));
+          const id = JSON.parse(new TextDecoder().decode(pt));
+          if (!id || id.userId !== file.userId || !id.ecdhPrivateKey) throw new Error('bad');
+          return id;
+        } catch { throw new Error('Wrong recovery code, or the file is damaged.'); }
+      }
+      function downloadJsonFile(name, obj) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+        a.download = name;
+        a.click();
+      }
+
+      function openRecoveryKit() {
+        openModal('Recovery', 'Get back in if you lose this phone or forget your password', (body) => {
+          const intro = document.createElement('div');
+          intro.style.cssText = 'font-size:13px;line-height:1.5;color:var(--muted)';
+          intro.innerHTML = 'Make a <b style="color:var(--text)">recovery code</b> and a <b style="color:var(--text)">recovery file</b>. The file holds your keys, locked by the code. Keep them in <b style="color:var(--text)">different places</b>: the file in cloud storage or email to yourself, the code on paper. Both together restore this exact account and identity on any phone.';
+          const out = document.createElement('div');
+          const make = document.createElement('button');
+          make.type = 'button'; make.className = 'btn-primary'; make.textContent = 'Create recovery code and file';
+          make.onclick = async () => {
+            make.disabled = true; make.textContent = 'Creating…';
+            try {
+              const code = newRecoveryCode();
+              const file = await makeRecoveryFile(state.identity, code);
+              const fname = `sotto-recovery-${state.identity.handle || 'account'}.json`;
+              out.innerHTML = '';
+              out.style.cssText = 'display:flex;flex-direction:column;gap:10px;margin-top:4px';
+              const box = document.createElement('div');
+              box.style.cssText = 'padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-alt);text-align:center';
+              box.innerHTML = '<div style="font-size:11px;color:var(--muted);margin-bottom:6px">YOUR RECOVERY CODE (shown only now)</div>';
+              const codeEl = document.createElement('div');
+              codeEl.className = 'mono'; codeEl.textContent = code;
+              codeEl.style.cssText = 'font-size:18px;font-weight:600;letter-spacing:1px;word-break:break-all;user-select:all';
+              box.appendChild(codeEl);
+              const row = document.createElement('div');
+              row.style.cssText = 'display:flex;gap:8px';
+              const copy = document.createElement('button');
+              copy.type = 'button'; copy.className = 'btn-outline'; copy.style.flex = '1'; copy.textContent = 'Copy code';
+              copy.onclick = async () => { try { await navigator.clipboard.writeText(code); showNotice('Code copied'); } catch { showNotice('Select the code and copy it by hand'); } };
+              const dl = document.createElement('button');
+              dl.type = 'button'; dl.className = 'btn-primary'; dl.style.flex = '1'; dl.textContent = 'Download recovery file';
+              dl.onclick = () => downloadJsonFile(fname, file);
+              row.append(copy, dl);
+              const warn = document.createElement('div');
+              warn.style.cssText = 'font-size:12px;line-height:1.5;color:var(--muted)';
+              warn.textContent = 'Anyone with the file and the code can take over this account, so do not store them together. The code is not saved anywhere. If you lose it, make a new pair here. A new pair does not cancel older ones, so delete old files you no longer trust.';
+              out.append(box, row, warn);
+              dl.click();
+            } catch (err) { showNotice(err.message || 'Could not create the recovery file'); }
+            finally { make.disabled = false; make.textContent = 'Create a new code and file'; }
+          };
+          const how = document.createElement('div');
+          how.style.cssText = 'font-size:12px;color:var(--muted);line-height:1.5';
+          how.textContent = 'To use them: on the sign-in screen tap "Forgot password? Recover with recovery file" (or "Import backup"), choose the file and type the code.';
+          body.append(intro, make, out, how);
+        });
+      }
+
+      // Sign-in screen: choose a recovery file, then ask for its code inline.
+      let pendingRecoveryFile = null;
+      function askRecoveryCode(fileObj, fileName) {
+        pendingRecoveryFile = fileObj;
+        $('recoverFileName').textContent = 'File: ' + (fileName || 'recovery file') + (fileObj.handle ? ' (@' + fileObj.handle + ')' : '');
+        $('recoverCode').value = '';
+        $('recoverErr').classList.add('hidden');
+        $('recoverBox').classList.remove('hidden');
+        $('recoverCode').focus();
+      }
+      $('recoverCancelBtn').onclick = () => { pendingRecoveryFile = null; $('recoverBox').classList.add('hidden'); };
+      $('recoverGoBtn').onclick = async () => {
+        const btn = $('recoverGoBtn'), err = $('recoverErr');
+        err.classList.add('hidden');
+        btn.disabled = true; btn.textContent = 'Unlocking…';
+        try {
+          const id = await openRecoveryFile(pendingRecoveryFile, $('recoverCode').value);
+          pendingRecoveryFile = null; $('recoverBox').classList.add('hidden');
+          state.pendingIdentity = id;
+          try { await bootSession(id); }
+          catch { enterOfflineSession(id); showNotice('Recovered in offline mode.'); }
+        } catch (e) { err.textContent = e.message || 'Could not recover'; err.classList.remove('hidden'); }
+        finally { btn.disabled = false; btn.textContent = 'Recover account'; }
+      };
+      $('forgotBtn').onclick = () => $('importInput').click();
+
       // ── encrypted chat-list snapshot ──
       const ACCOUNT_SNAPSHOT_LIMIT = 110000; // characters; relays reject very large retained messages
       let acctSyncTimer = null, acctLastHash = '', acctApplying = false;
@@ -8964,6 +9100,7 @@
         if (!f) return;
         try {
           const parsed = JSON.parse(await f.text());
+          if (parsed && parsed.kind === 'sotto-recovery') { askRecoveryCode(parsed, f.name); return; }
           state.pendingIdentity = parsed;
           try { await bootSession(parsed); }
           catch { enterOfflineSession(parsed); showNotice('Imported identity in offline mode.'); }
