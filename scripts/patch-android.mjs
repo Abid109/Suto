@@ -34,6 +34,12 @@ for (const p of permissions) {
 for (const f of ['android.hardware.camera', 'android.hardware.microphone', 'android.hardware.camera.autofocus']) {
   if (!xml.includes(`android:name="${f}"`)) xml = xml.replace('</manifest>', `    <uses-feature android:name="${f}" android:required="false" />\n</manifest>`);
 }
+if (!xml.includes('.SottoFcmService')) {
+  xml = xml.replace('</application>', `        <service android:name=".SottoFcmService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
+    </application>`);
+}
 if (!xml.includes('.SottoService')) {
   xml = xml.replace('</application>', `        <service android:name=".SottoService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the end-to-end encrypted messenger connected so incoming messages and calls can notify the user" />
@@ -107,5 +113,15 @@ if (fs.existsSync(gradlePath)) {
     g = g.replace(/android\s*\{\n/, (m) => m + '    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n');
     fs.writeFileSync(gradlePath, g);
   }
+}
+// Firebase Cloud Messaging. The google-services plugin that Capacitor's template already wires up
+// only activates when android/app/google-services.json exists (CI writes it from a secret).
+if (fs.existsSync(gradlePath)) {
+  let g = fs.readFileSync(gradlePath, 'utf8');
+  if (!g.includes('firebase-messaging')) {
+    g = g.replace(/^dependencies \{\n/m, (m) => m + "    implementation platform('com.google.firebase:firebase-bom:33.5.1')\n    implementation 'com.google.firebase:firebase-messaging'\n");
+    fs.writeFileSync(gradlePath, g);
+  }
+  console.log(fs.existsSync(path.join('android', 'app', 'google-services.json')) ? 'Firebase push configured.' : 'No google-services.json: push stays off in this build.');
 }
 console.log('Android project patched.');

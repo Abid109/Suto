@@ -12,6 +12,8 @@ import android.os.IBinder;
  * alive while the app is in the background, so messages and calls can raise notifications.
  */
 public class SottoService extends Service {
+  static volatile boolean running = false;
+
   static void start(Context c) {
     try {
       Intent i = new Intent(c, SottoService.class);
@@ -35,7 +37,14 @@ public class SottoService extends Service {
       stopSelf();
       return START_NOT_STICKY;
     }
+    running = true;
     return START_STICKY;
+  }
+
+  @Override
+  public void onDestroy() {
+    running = false;
+    super.onDestroy();
   }
 
   @Override

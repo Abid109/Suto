@@ -64,6 +64,7 @@ public class MainActivity extends BridgeActivity {
   static volatile boolean foreground = false;
   private static final Object QUEUE_LOCK = new Object();
   private static WeakReference<MainActivity> live = new WeakReference<>(null);
+  static boolean webAppAlive() { return live.get() != null; }
   private PermissionRequest pending;
   private boolean bridgeChecked = false;
   private int lastKb = -1;
@@ -112,6 +113,11 @@ public class MainActivity extends BridgeActivity {
     webView.addJavascriptInterface(new LinkBridge(), "SottoLink");
     webView.addJavascriptInterface(new AuthBridge(), "SottoAuth");
     live = new WeakReference<>(this);
+    try {
+      com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
+        if (t.isSuccessful()) SottoFcmService.saveToken(getApplicationContext(), t.getResult());
+      });
+    } catch (Throwable ignored) { } // Firebase not configured in this build: push stays off
     SottoNotifier.ensureChannels(this);
     handleNotificationIntent(getIntent());
 
@@ -215,6 +221,7 @@ public class MainActivity extends BridgeActivity {
   public void onResume() {
     super.onResume();
     foreground = true;
+    SottoNotifier.clearPush(this);
   }
 
   @Override
@@ -426,6 +433,9 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public boolean isForeground() { return foreground; }
+
+    @JavascriptInterface
+    public String fcmToken() { return SottoFcmService.token(MainActivity.this); }
 
     @JavascriptInterface
     public String drain() {

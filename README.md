@@ -157,3 +157,14 @@ The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and i
 - **Contact QR** (QR button / Profile > Contact QR): "My QR Code" and "Scan QR Code" tabs, for adding friends. It refuses device-link codes.
 - **Device-link QR** is a separate, orange code with its own scanner. The main phone shows it in **Settings > Link a new device**; the new phone scans it from the sign-in screen ("Link from another phone").
 - **Settings > Link a new device is protected by the phone lock** (PIN / pattern / password / fingerprint), and linking a phone asks for the lock again. Profile itself opens normally. If the phone has no screen lock set, the app shows a tip and opens normally.
+
+## Push notifications when the app is closed (Firebase + Supabase)
+
+Without push, Sotto can only alert you while its process is alive. With push, a small Supabase function sends a Firebase wake-up ("new message" / "incoming call", no text, nothing readable) to your phone even if the app was closed. Everything is optional: with none of the steps below the app builds and works as before.
+
+1. **Firebase:** console.firebase.google.com > Add project > Add Android app with package name `app.sotto.messenger` > download `google-services.json`. In the repo on GitHub: Settings > Secrets and variables > Actions > New secret `GOOGLE_SERVICES_JSON`, paste the whole file.
+2. **Service account:** Firebase > Project settings > Service accounts > Generate new private key (a JSON file). Keep it private.
+3. **Supabase:** create a project, SQL editor > run `supabase/schema.sql`. Then, with the Supabase CLI: `supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)"` and `supabase functions deploy push --no-verify-jwt`.
+4. **Point the app at it:** in `www/index.html` set `PUSH_ENDPOINT` to `https://<project-ref>.supabase.co/functions/v1/push`, commit, and let the APK build.
+
+How it works: the phone registers its Firebase token under its user id, signed with its identity key. When you send a message or start a call, your phone asks the function to wake the other members. If the app is already running with its background service the push is ignored (the app raises the rich notification itself). If it was closed, tapping the generic notification opens the app, which then loads and decrypts the message. Messages are still delivered through the relay mailbox, so nothing is lost.

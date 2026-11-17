@@ -262,6 +262,32 @@ final class SottoNotifier {
     } catch (SecurityException ignored) { } catch (Exception ignored) { }
   }
 
+  static final int PUSH_MSG_ID = 4200;
+
+  /** Generic "new message" alert raised from a push when the web app is not running. */
+  static void showPush(Context c, String room) {
+    try {
+      ensureChannels(c);
+      NotificationCompat.Builder b = new NotificationCompat.Builder(c, CH_MSG)
+          .setSmallIcon(smallIcon(c))
+          .setLargeIcon(largeIcon(c))
+          .setColor(0xFF2B2B2B)
+          .setContentTitle("Sotto")
+          .setContentText("New message")
+          .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+          .setPriority(NotificationCompat.PRIORITY_HIGH)
+          .setDefaults(NotificationCompat.DEFAULT_ALL)
+          .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+          .setAutoCancel(true)
+          .setContentIntent(openApp(c, "open", room == null ? "" : room, PUSH_MSG_ID + 1));
+      NotificationManagerCompat.from(c).notify(PUSH_MSG_ID, b.build());
+    } catch (SecurityException ignored) { } catch (Exception ignored) { }
+  }
+
+  static void clearPush(Context c) {
+    try { NotificationManagerCompat.from(c).cancel(PUSH_MSG_ID); } catch (Exception ignored) { }
+  }
+
   static void cancelCall(Context c, String room) {
     NotificationManagerCompat.from(c).cancel(idFor("call:" + room));
   }
