@@ -4074,7 +4074,8 @@
         sent: '✓ Sent',
         delivered: '✓✓ Delivered · Unseen',
         seen: '✓✓ Seen',
-        failed: '⚠ Not delivered · Tap to retry'
+        failed: '⚠ Not delivered · Tap to retry',
+        queued: '🕓 Waiting for connection'
       };
 
       function loadReceipts() {
@@ -4106,6 +4107,7 @@
         const me = state.identity.userId;
         const others = (room.memberIds || []).filter(id => id !== me);
         if (others.length === 0) return 'saved';
+        if (state.outbox.some(o => o.id === m.id)) return 'queued';
         if (state.transport === 'offline') return 'sent';
         const levels = others.map(id => receiptLevel(m.id, id));
         const min = Math.min(...levels);
@@ -4224,6 +4226,7 @@
           state.mqtt.publish(`${MESH_PREFIX}/rooms/${roomId}/sig`, { type: 'room:sync_req', roomId, fromUserId: state.identity.userId }, false);
         }
         pollReceipts(true);
+        flushOutbox();
       }
       Ticker.start(() => pollReceipts(false), 4000);
 
@@ -4250,6 +4253,9 @@
       }
 
       function applyIncomingReceipt(d) {
+        try {
+          if ((Number(d.level) || 0) >= 1) for (const id of d.msgIds || []) if (state.stashed.has(id)) clearMailboxEntry(d.userId, id);
+        } catch {}
         const uid = d && (d.userId || d.fromUserId);
         if (!uid || uid === state.identity.userId || !Array.isArray(d.msgIds)) return;
         const room = state.rooms.find(r => r.id === d.roomId);
@@ -4403,6 +4409,60 @@
       setInterval(() => { if (appVisible() && Object.keys(state.typingShown).length) sweepTyping(); }, 1000);
       setInterval(() => { if (appVisible()) refreshAllOwnStatuses(); }, 4000);
 
+      // ───────── offline delivery: mailbox on the relays + local outbox ─────────
+      // The public brokers do not keep ordinary messages, so a message sent while the other phone is offline
+      // used to vanish. Now every small message is ALSO stored on the relays as a retained message in the
+      // recipient's mailbox (inbox/<id>/q/<msgId>). The recipient collects it whenever they next connect and
+      // clears it; the sender clears it too once a delivery receipt comes back. Big files are not stored there
+      // (relays limit retained size) and still go out when the other phone comes online while we are connected.
+      // If OUR connection is down when sending, the message waits in a local outbox and goes out on reconnect.
+      const MAILBOX_MAX_CHARS = 120000;
+      const OUTBOX_KEY = 'sotto_outbox_v1';
+      const mailboxTopic = (uid, msgId) => `${MESH_PREFIX}/inbox/${uid}/q/${msgId}`;
+      function loadOutbox() { try { const a = JSON.parse(safeStorage.get(OUTBOX_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
+      function saveOutbox() { try { safeStorage.set(OUTBOX_KEY, JSON.stringify(state.outbox.slice(-200))); } catch {} }
+      state.outbox = loadOutbox();
+      state.stashed = new Set();
+      function stashForOffline(m) {
+        try {
+          const room = state.rooms.find(r => r.id === m.roomId);
+          if (!room || !state.mqtt || m.senderId !== state.identity.userId) return;
+          const pkt = { type: 'message:new', message: m };
+          if (JSON.stringify(pkt).length > MAILBOX_MAX_CHARS) return;
+          for (const uid of room.memberIds || []) {
+            if (uid === state.identity.userId) continue;
+            state.mqtt.publish(mailboxTopic(uid, m.id), pkt, true);
+          }
+          state.stashed.add(m.id);
+        } catch {}
+      }
+      function clearMailboxEntry(uid, msgId) {
+        try { if (state.mqtt?.ws?.readyState === WebSocket.OPEN) state.mqtt.publish(mailboxTopic(uid, msgId), '', true); } catch {}
+      }
+      // Send now if connected; otherwise keep the message, show it, and send it when the connection is back.
+      function publishMessage(msg) {
+        if (sendSignal({ type: 'message:send', message: msg })) return 'sent';
+        if (!state.outbox.some(o => o.id === msg.id)) state.outbox.push({ id: msg.id, roomId: msg.roomId });
+        saveOutbox();
+        try { saveMsgToLocalCache(msg); } catch {}
+        ingestIncomingMessage(msg, true);
+        reconnectRelay(state.identity);
+        return 'queued';
+      }
+      function flushOutbox() {
+        if (!state.outbox.length || state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
+        const store = loadLocalStore();
+        const keep = [];
+        for (const o of state.outbox) {
+          const m = (state.rawMessages[o.roomId] || store.messages[o.roomId] || []).find(x => x.id === o.id);
+          if (!m || m.deleted) continue;
+          if (sendSignal({ type: 'message:send', message: m })) state.retryAt[m.id] = Date.now(); else keep.push(o);
+        }
+        state.outbox = keep;
+        saveOutbox();
+        refreshAllOwnStatuses();
+      }
+
       function sendSignal(payload) {
         if (state.transport === 'http') {
           if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -4416,6 +4476,7 @@
             // A resend of a message we already hold must not be re-ingested.
             const m = payload.message;
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${m.roomId}/msg`, { type: 'message:new', message: m }, false);
+            if (!state.stashed.has(m.id)) stashForOffline(m);
             ingestIncomingMessage(m, true);
             return true;
           }
@@ -5412,15 +5473,11 @@
             showNotice(kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
             return;
           }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            showNotice('Relay disconnected. Reconnecting...');
-            reconnectRelay(state.identity);
-            return;
-          }
+          const how = publishMessage(msg);
           inp.value = '';
           clearReplyTarget();
           resizeMsgInput();
-          showNotice(kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
+          showNotice(how === 'queued' ? 'No connection: it will send when you are back online' : kind === 'image' ? 'Photo sent' : kind === 'video' ? 'Video sent' : 'File sent');
         } catch (err) {
           showNotice(err.message || 'Failed to encrypt attachment.');
         }
@@ -5454,7 +5511,7 @@
           ts: msg.createdAt || Date.now()
         });
       }
-      async function quickReply(roomId, text, attempt = 0) {
+      async function quickReply(roomId, text) {
         const room = state.rooms.find(r => r.id === roomId);
         text = String(text || '').trim();
         if (!room || !text || !state.identity) return false;
@@ -5465,10 +5522,7 @@
           const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify({ text })), aad, state.identity.ecdsaPrivateKey);
           const msg = { id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), roomId: room.id, senderId: state.identity.userId, kind: 'text', ...enc, keyVersion: room.keyVersion, createdAt: Date.now() };
           if (localOnly(room.id)) { await deliverOfflineMessage(msg); return true; }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            if (attempt < 6) { reconnectRelay(state.identity); setTimeout(() => quickReply(roomId, text, attempt + 1), 2500); }
-            return false;
-          }
+          publishMessage(msg); // queued in the outbox if the connection is down
           sendReceipts(roomId, state.rawMessages[roomId] || loadLocalStore().messages[roomId] || [], 2); // replying means it was read
           return true;
         } catch { return false; }
@@ -5540,11 +5594,7 @@
             await deliverOfflineMessage(msg);
             return;
           }
-          if (!sendSignal({ type: 'message:send', message: msg })) {
-            showNotice('Relay disconnected. Reconnecting...');
-            reconnectRelay(state.identity);
-            return;
-          }
+          if (publishMessage(msg) === 'queued') showNotice('No connection: it will send when you are back online');
           inp.value = '';
           stopTyping();
           clearReplyTarget();
@@ -5620,8 +5670,8 @@
                 clearReplyTarget();
                 if (localOnly(msg.roomId)) {
                   await deliverOfflineMessage(msg);
-                } else if (!sendSignal({ type: 'message:send', message: msg })) {
-                  showNotice('Relay disconnected. Voice note was not sent.');
+                } else if (publishMessage(msg) === 'queued') {
+                  showNotice('No connection: the voice note will send when you are back online');
                 }
               } catch (err) {
                 showNotice(err.message || 'Failed to send voice note.');
@@ -8503,6 +8553,13 @@
               await upsertRoom(obj);
               return;
             }
+            if (topic.includes('/inbox/') && topic.includes('/q/')) {
+              if (obj && obj.type === 'message:new' && obj.message) {
+                await handleRelayEvent(obj);
+                if (state.seenMsgIds.has(obj.message.id)) clearMailboxEntry(state.identity.userId, obj.message.id);
+              }
+              return;
+            }
             await handleRelayEvent(obj);
           };
 
@@ -8520,6 +8577,7 @@
           client.onClose = scheduleMqttReconnect;
 
           client.subscribe(`${MESH_PREFIX}/inbox/${id.userId}`);
+          client.subscribe(`${MESH_PREFIX}/inbox/${id.userId}/q/+`); // messages sent while we were offline
 
           const cachedRooms = Object.values(store.rooms)
             .filter(r => (r.memberIds || []).includes(id.userId))
