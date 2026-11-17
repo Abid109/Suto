@@ -127,3 +127,19 @@ file and the code in different places. On the sign-in screen, **Forgot password?
 It works for account and quick-start identities alike. The old **Key backup (plain file)** still works but holds
 the private keys unprotected, so prefer the recovery file for anything stored online. A password itself cannot be
 reset or changed: your keys are calculated from it.
+
+## Sending to an offline phone
+
+Every message is also stored encrypted on the relays in a per-recipient mailbox, so the receiver gets it the moment they are back online (or when the background service reconnects and shows a notification). If the sender has no internet, the message waits in a local outbox (shown as "Waiting for connection") and is sent automatically when the connection returns.
+
+## Disappearing messages
+
+Choose Off, 10 seconds, 1 hour or 24 hours per chat (chat info > Appearance) or as the default for all chats (Settings > Privacy). Messages you send get an expiry time; the sender's copy is removed when it passes, and a received copy starts counting once it has been read (never sooner than 10 s after reading). A small hourglass badge shows the time left. The sweep runs every 5 seconds while the app is open and when it returns to the foreground. This is best effort: a modified client can keep what it received.
+
+## Link a new phone with a QR code
+
+On the new phone choose "Link from another phone (show QR)". On a signed-in phone open Profile > Link new device (scan QR) and scan it. The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
+
+## Voice speed
+
+The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and is remembered for the next voice message.
