@@ -1497,6 +1497,9 @@
       border-radius: 14px;
       border: 2px solid rgba(255, 255, 255, 0.85);
     }
+    .qr-frame.link { border: 3px solid #D97706; box-shadow: 0 0 0 4px rgba(217,119,6,0.18); }
+    .qr-reticle.link::before, .qr-reticle.link::after { border-color: #F59E0B; border-width: 3px; }
+    .link-pill { align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(217,119,6,0.15); color: #B45309; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
     .qr-scan-status {
       font-size: 12px;
       color: var(--muted);
@@ -6837,6 +6840,27 @@
         }
       }
 
+      // ───────── Phone lock gate (Android screen lock: PIN / pattern / password / fingerprint) ─────────
+      let lastLockOk = 0;
+      const lockWait = {};
+      window.__sottoAuthRes = (id, ok) => { const f = lockWait[id]; if (f) { delete lockWait[id]; f(Boolean(ok)); } };
+      function requirePhoneLock(reason, force = false) {
+        return new Promise((resolve) => {
+          const b = window.SottoAuth;
+          if (!b || !b.authenticate) return resolve(true); // browser: no phone lock to ask for
+          if (!force && Date.now() - lastLockOk < 60000) return resolve(true);
+          let secure = true; try { secure = b.available(); } catch {}
+          if (!secure) { showNotice('Tip: set a screen lock on your phone so Sotto can protect your profile.'); return resolve(true); }
+          const id = 'au' + Math.random().toString(36).slice(2, 8);
+          lockWait[id] = (ok) => { if (ok) lastLockOk = Date.now(); resolve(ok); };
+          try { b.authenticate(id, reason || 'Unlock Sotto'); } catch { delete lockWait[id]; resolve(true); }
+        });
+      }
+      async function openProfileGated() {
+        if (await requirePhoneLock('Unlock your Sotto profile')) openProfileModal();
+        else showNotice('Profile stays locked.');
+      }
+
       function openProfileModal() {
         const id = state.identity;
         if (!id) return;
@@ -7052,7 +7076,7 @@
           rec.type = 'button'; rec.className = 'btn-primary'; rec.style.flex = '1 1 100%'; rec.textContent = 'Recovery code & file';
           rec.onclick = () => openRecoveryKit();
           const lnk = document.createElement('button');
-          lnk.type = 'button'; lnk.className = 'btn-outline'; lnk.style.flex = '1 1 100%'; lnk.textContent = 'Link new device (scan QR)';
+          lnk.type = 'button'; lnk.className = 'btn-outline'; lnk.style.flex = '1 1 100%'; lnk.textContent = 'Link new device (scan its orange QR)';
           lnk.onclick = () => openQrModal('scan', 'link');
           btns.append(rec, lnk, qrShareBtn, exp, rst);
           keyBox.appendChild(btns);
@@ -8637,16 +8661,17 @@
           activeModalCleanup = stop;
           const wrap = document.createElement('div');
           wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;align-items:center';
-          const frame = document.createElement('div'); frame.className = 'qr-frame';
+          const pill = document.createElement('div'); pill.className = 'link-pill'; pill.textContent = 'Device link code · not a contact code';
+          const frame = document.createElement('div'); frame.className = 'qr-frame link';
           const canvas = document.createElement('canvas'); frame.appendChild(canvas);
           const status = document.createElement('div');
           status.id = 'linkStatus'; status.style.cssText = 'font-size:13px;color:var(--muted);text-align:center';
           const how = document.createElement('div');
           how.style.cssText = 'font-size:12px;color:var(--muted);text-align:center';
-          how.textContent = 'On your other phone: Profile > Link new device (scan QR). Your keys travel encrypted straight between the two phones.';
+          how.textContent = 'On your other phone: open Profile (phone lock needed) > Link new device (scan QR). Your keys travel encrypted straight between the two phones.';
           const again = document.createElement('button');
           again.type = 'button'; again.className = 'btn-outline'; again.textContent = 'New code'; again.classList.add('hidden');
-          wrap.append(frame, status, how, again);
+          wrap.append(pill, frame, status, how, again);
           body.appendChild(wrap);
 
           const begin = async () => {
@@ -8695,8 +8720,9 @@
 
       function openQrModal(initialTab = 'show', scanMode = 'contact') {
         if (!state.identity) return;
-        let activeTab = initialTab;
-        let linkMode = scanMode === 'link';
+        const isLink = scanMode === 'link';
+        let activeTab = isLink ? 'scan' : initialTab;
+        const linkMode = isLink;
         let camStream = null;
         let scanLoopTimer = null;
         let scanFacing = 'environment';
@@ -8713,7 +8739,7 @@
           }
         };
 
-        openModal('QR Contact Sharing', 'Show your code or scan a friend’s QR code', (body) => {
+        openModal(isLink ? 'Link a new phone' : 'QR Contact Sharing', isLink ? 'Scan the orange device-link code shown on your new phone' : 'Show your code or scan a friend’s QR code', (body) => {
           activeModalCleanup = stopScanner;
 
           const tabs = document.createElement('div');
@@ -8722,31 +8748,32 @@
           showTab.type = 'button'; showTab.className = 'modal-tab'; showTab.textContent = 'My QR Code';
           const scanTab = document.createElement('button');
           scanTab.type = 'button'; scanTab.className = 'modal-tab'; scanTab.textContent = 'Scan QR Code';
-          const linkTab = document.createElement('button');
-          linkTab.type = 'button'; linkTab.className = 'modal-tab'; linkTab.textContent = 'Scan Link QR';
-          tabs.append(showTab, scanTab, linkTab);
+          tabs.append(showTab, scanTab);
 
           const panel = document.createElement('div');
           panel.style.cssText = 'display:flex;flex-direction:column;gap:14px';
-          body.append(tabs, panel);
+          if (isLink) {
+            const pill = document.createElement('div'); pill.className = 'link-pill'; pill.textContent = 'Device linking · gives full account access';
+            body.append(pill, panel);
+          } else body.append(tabs, panel);
 
           const syncTabs = () => {
             showTab.classList.toggle('active', activeTab === 'show');
-            scanTab.classList.toggle('active', activeTab === 'scan' && !linkMode);
-            linkTab.classList.toggle('active', activeTab === 'scan' && linkMode);
+            scanTab.classList.toggle('active', activeTab === 'scan');
           };
 
           const handleDecodedPayload = async (rawText) => {
             const raw = String(rawText || '').trim();
             if (!raw) return false;
             const linkReq = parseLinkRequest(raw);
+            if (linkReq && !isLink) { showNotice('That is a device-link code. Open Profile > Link new device to scan it.'); return false; }
             if (linkReq) {
               stopScanner();
               scannedResult = { kind: 'link', req: linkReq };
               renderPanel();
               return true;
             }
-            if (linkMode) { showNotice('That is not a Sotto link code. Open "Link this phone" on the new phone.'); return false; }
+            if (linkMode) { showNotice('That is not a device-link code. On the new phone choose "Link from another phone".'); return false; }
             try {
               const user = decodeContactCode(raw);
               if (user.id === state.identity.userId) {
@@ -8888,7 +8915,9 @@
               const go = document.createElement('button'); go.type = 'button'; go.id = 'linkGoBtn'; go.className = 'btn-primary'; go.style.flex = '1'; go.textContent = 'Link phone';
               const no = document.createElement('button'); no.type = 'button'; no.className = 'btn-outline'; no.textContent = 'Cancel';
               go.onclick = async () => {
-                go.disabled = true; go.textContent = 'Sending…';
+                go.disabled = true; go.textContent = 'Unlock…';
+                if (!(await requirePhoneLock('Confirm linking a new phone', true))) { go.disabled = false; go.textContent = 'Link phone'; return showNotice('Phone lock not confirmed. Nothing was sent.'); }
+                go.textContent = 'Sending…';
                 try { await sendLinkBundle(scannedResult.req); closeModal(); showNotice('Sent. The other phone is opening your account.'); }
                 catch (err) { go.disabled = false; go.textContent = 'Link phone'; showNotice(err.message || 'Could not link. Try again.'); }
               };
@@ -8971,7 +9000,7 @@
             video.playsInline = true;
             video.muted = true;
             const reticle = document.createElement('div');
-            reticle.className = 'qr-reticle';
+            reticle.className = 'qr-reticle' + (isLink ? ' link' : '');
             box.append(video, reticle);
 
             const status = document.createElement('div');
@@ -9093,8 +9122,7 @@
           };
 
           showTab.onclick = () => { activeTab = 'show'; scannedResult = null; renderPanel(); };
-          scanTab.onclick = () => { activeTab = 'scan'; linkMode = false; scannedResult = null; renderPanel(); };
-          linkTab.onclick = () => { activeTab = 'scan'; linkMode = true; scannedResult = null; renderPanel(); };
+          scanTab.onclick = () => { activeTab = 'scan'; scannedResult = null; renderPanel(); };
           renderPanel();
         });
       }
@@ -10208,7 +10236,7 @@
       $('notesBtn').onclick = () => openNotesRoom();
       $('threadProfileBtn').onclick = () => openThreadInfoModal('theme');
       $('settingsBtn').onclick = () => openSettingsModal();
-      $('identityBtn').onclick = openProfileModal;
+      $('identityBtn').onclick = openProfileGated;
       $('copyUrlBtn').onclick = async () => {
         const url = isHttpOrigin(location.origin) ? location.origin : getActiveOrigin();
         if (await copyText(url)) $('copyUrlBtn').querySelector('.lbl').textContent = 'Copied';

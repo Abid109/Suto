@@ -152,3 +152,8 @@ The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and i
 - **Block / unblock** from a contact's info (tap the name in a chat) or Settings > Privacy > Blocked users. Blocked people's messages, calls, typing and status are ignored; the composer is replaced by an Unblock bar.
 - **Zoom**: pinch, double-tap, mouse wheel or +/- buttons in the photo/video viewer.
 - **Large files (up to 200 MB)**: files over 3 MB are cut into 512 KB pieces, each encrypted separately (AES-256-GCM, own IV, signed, bound to message + position) and streamed. The sender sees live upload progress; the receiver sees receiving progress, missing pieces are re-requested automatically, and the file is joined and verified at the end. The sender should stay online until the receiver has it.
+
+## Contact QR vs device-link QR
+- **Contact QR** (QR button / Profile > Contact QR): "My QR Code" and "Scan QR Code" tabs, for adding friends. It refuses device-link codes.
+- **Device-link QR** is a separate, orange code with its own scanner. The new phone shows it from the sign-in screen ("Link from another phone"); the old phone scans it from **Profile > Link new device**.
+- **Profile is protected by the phone lock** (PIN / pattern / password / fingerprint); linking a phone asks for the lock again. If the phone has no screen lock set, the app shows a tip and opens normally.

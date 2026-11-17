@@ -1,6 +1,7 @@
 package app.sotto.messenger;
 
 import android.Manifest;
+import android.app.KeyguardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -109,6 +110,7 @@ public class MainActivity extends BridgeActivity {
     webView.addJavascriptInterface(new UpdateBridge(), "SottoUpdate");
     webView.addJavascriptInterface(new NotifyBridge(), "SottoNotify");
     webView.addJavascriptInterface(new LinkBridge(), "SottoLink");
+    webView.addJavascriptInterface(new AuthBridge(), "SottoAuth");
     live = new WeakReference<>(this);
     SottoNotifier.ensureChannels(this);
     handleNotificationIntent(getIntent());
@@ -302,6 +304,43 @@ public class MainActivity extends BridgeActivity {
   }
 
   /** Exposed to the web app as window.SottoNotify. JavaScript calls arrive on a background thread. */
+  // Phone lock gate: asks Android for the screen lock (PIN / pattern / password / fingerprint) before opening the profile.
+  private static final int REQ_PHONE_LOCK = 7411;
+  private String pendingAuthId = null;
+  private class AuthBridge {
+    @JavascriptInterface
+    public boolean available() {
+      try {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isDeviceSecure();
+      } catch (Exception e) { return false; }
+    }
+    @JavascriptInterface
+    public void authenticate(final String id, final String title) {
+      runOnUiThread(() -> {
+        try {
+          KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+          Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent(title, "Use your phone lock to continue");
+          if (i == null) { authDone(id, true); return; }
+          pendingAuthId = id;
+          startActivityForResult(i, REQ_PHONE_LOCK);
+        } catch (Exception e) { authDone(id, true); }
+      });
+    }
+  }
+  private void authDone(String id, boolean ok) {
+    try { getBridge().getWebView().evaluateJavascript("window.__sottoAuthRes&&window.__sottoAuthRes(" + JSONObject.quote(id) + "," + ok + ")", null); } catch (Exception ignored) { }
+  }
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == REQ_PHONE_LOCK && pendingAuthId != null) {
+      String id = pendingAuthId;
+      pendingAuthId = null;
+      authDone(id, resultCode == RESULT_OK);
+    }
+  }
+
   // Link previews: fetched natively (a WebView cannot read other sites because of CORS). Only the sender calls this,
   // so the people receiving a message never contact the linked site.
   private class LinkBridge {
