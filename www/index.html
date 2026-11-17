@@ -6345,7 +6345,7 @@
       // ───────── push wake-ups (Firebase Cloud Messaging through your Supabase function) ─────────
       // Set PUSH_ENDPOINT to the URL of the deployed "push" function (see README). Empty = push is off and
       // nothing is sent anywhere. A push carries no message text, only "message"/"call" and the chat id.
-      const PUSH_ENDPOINT = '';
+      const PUSH_ENDPOINT = 'https://zsawszdeeazvsresjdmq.supabase.co/functions/v1/push';
       const PUSH_REG_KEY = 'sotto_push_reg_v1';
       let pushRegBusy = false;
       const pushPost = (body) => fetch(PUSH_ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
