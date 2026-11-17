@@ -11,7 +11,7 @@ All Android-specific behaviour lives outside it, in `scripts/MainActivity.java`.
 **[Download the latest APK](https://github.com/Abid109/Suto/releases/latest/download/sotto-debug.apk)** (built from `main`), or open
 the **Releases** section on the right of the repo's Code page. Install `sotto-debug.apk`
 (allow "install unknown apps"). If an older build is installed, back up your key
-(Profile > Export key backup) and uninstall it first.
+(Profile > Recovery code & file, or Key backup) and uninstall it first.
 
 - Every push to `main` rebuilds the APK and replaces the **latest** release.
 - Every push to another branch publishes a pre-release named `test-<branch>`, so a fix can be tried before merging.
@@ -32,7 +32,7 @@ Things to know about that mode:
   copies on arrival. This is what lets two phones talk even if they can only reach different brokers.
 - Brokers can see **metadata** (who connects, when, topic names), not message contents.
 - Calls use public STUN only. On strict mobile/corporate networks a call may fail to connect without a TURN relay.
-- **Back up your key** (Profile > Export key backup). Your identity lives only on the phone;
+- **Back up your key** (Profile > Recovery code & file). Your identity lives only on the phone;
   losing it without a backup means losing your history and your identity.
 
 ## What the Android wrapper adds
@@ -117,3 +117,13 @@ Keep a private copy of the keystore. Never commit it: whoever has it can publish
 ## Optional account (same identity on any phone)
 
 On the start screen choose **Sign in with an account**. Your keys are derived from username + password, so signing in on a new phone (or after reinstalling) gives the same identity, and an encrypted snapshot of your chat list (plus the latest text messages) is restored from the relays. Quick start (no account) still works and stays on one phone. There is no password reset, and a long password matters: it is the only protection for the account keys.
+
+## Recovery code and recovery file
+
+Profile > **Recovery code & file** makes a random 20-character code (shown once, never stored) and an encrypted
+`sotto-recovery-<name>.json` that holds your identity keys, locked by that code (PBKDF2 + AES-256-GCM). Keep the
+file and the code in different places. On the sign-in screen, **Forgot password? Recover with recovery file** (or
+**Import backup**) takes the file, asks for the code and restores the same account and identity on any phone.
+It works for account and quick-start identities alike. The old **Key backup (plain file)** still works but holds
+the private keys unprotected, so prefer the recovery file for anything stored online. A password itself cannot be
+reset or changed: your keys are calculated from it.
