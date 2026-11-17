@@ -6856,11 +6856,6 @@
           try { b.authenticate(id, reason || 'Unlock Sotto'); } catch { delete lockWait[id]; resolve(true); }
         });
       }
-      async function openProfileGated() {
-        if (await requirePhoneLock('Unlock your Sotto profile')) openProfileModal();
-        else showNotice('Profile stays locked.');
-      }
-
       function openProfileModal() {
         const id = state.identity;
         if (!id) return;
@@ -7075,10 +7070,7 @@
           const rec = document.createElement('button');
           rec.type = 'button'; rec.className = 'btn-primary'; rec.style.flex = '1 1 100%'; rec.textContent = 'Recovery code & file';
           rec.onclick = () => openRecoveryKit();
-          const lnk = document.createElement('button');
-          lnk.type = 'button'; lnk.className = 'btn-outline'; lnk.style.flex = '1 1 100%'; lnk.textContent = 'Link new device (scan its orange QR)';
-          lnk.onclick = () => openQrModal('scan', 'link');
-          btns.append(rec, lnk, qrShareBtn, exp, rst);
+          btns.append(rec, qrShareBtn, exp, rst);
           keyBox.appendChild(btns);
           body.appendChild(keyBox);
         });
@@ -7654,6 +7646,10 @@
               panel.appendChild(buildUpdatePanel());
               return;
             }
+            if (activeTab === 'devices') {
+              panel.appendChild(buildDeviceLinkPanel());
+              return;
+            }
             if (activeTab === 'appearance') {
               // Color Mode
               const mGroup = document.createElement('div');
@@ -8014,7 +8010,7 @@
             }
           };
 
-          const SECTION_TITLES = { appearance: 'Appearance', chats: 'Chats', notifications: 'Notifications', privacy: 'Privacy & security', update: 'App update' };
+          const SECTION_TITLES = { appearance: 'Appearance', chats: 'Chats', notifications: 'Notifications', privacy: 'Privacy & security', update: 'App update', devices: 'Link a new device' };
           const ICONS = {
             user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
             qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h3M20 17v4"/>',
@@ -8087,7 +8083,11 @@
                 navRow('palette', 'Appearance', go('appearance')),
                 navRow('chat', 'Chats', go('chats')),
                 navRow('bell', 'Notifications', go('notifications')),
-                navRow('shield', 'Privacy & security', go('privacy'))
+                navRow('shield', 'Privacy & security', go('privacy')),
+                navRow('qr', 'Link a new device', async () => {
+                  if (await requirePhoneLock('Unlock device linking')) go('devices')();
+                  else showNotice('Device linking stays locked.');
+                })
               ));
 
               content.append(sectionLabel('About'));
@@ -8104,6 +8104,26 @@
           };
           render();
         });
+      }
+
+      // Settings > Link a new device (opened only after the phone lock was confirmed)
+      function buildDeviceLinkPanel() {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;flex-direction:column;gap:14px';
+        const pill = document.createElement('div'); pill.className = 'link-pill'; pill.textContent = 'Unlocked with your phone lock';
+        const info = document.createElement('div');
+        info.style.cssText = 'font-size:13px;color:var(--muted);line-height:1.55';
+        info.innerHTML = 'Move your account to another phone. On the <b>new phone</b>, choose <b>Link from another phone</b> on the sign-in screen: it shows an <b>orange device-link code</b>. Then scan that code here. Your keys travel end-to-end encrypted, straight between the two phones.';
+        const scan = document.createElement('button');
+        scan.type = 'button'; scan.id = 'deviceLinkScanBtn'; scan.className = 'btn-primary';
+        scan.style.cssText = 'min-height:46px;border-radius:14px;font-weight:600';
+        scan.textContent = 'Scan the new phone\u2019s link code';
+        scan.onclick = () => openQrModal('scan', 'link');
+        const warn = document.createElement('div');
+        warn.style.cssText = 'font-size:12px;color:var(--muted)';
+        warn.textContent = 'Linking gives the other phone full access to your account. The phone lock is asked again before anything is sent. This is different from the contact QR code, which only adds a friend.';
+        wrap.append(pill, info, scan, warn);
+        return wrap;
       }
 
       // ───────── In-app update (Android shell only) ─────────
@@ -10236,7 +10256,7 @@
       $('notesBtn').onclick = () => openNotesRoom();
       $('threadProfileBtn').onclick = () => openThreadInfoModal('theme');
       $('settingsBtn').onclick = () => openSettingsModal();
-      $('identityBtn').onclick = openProfileGated;
+      $('identityBtn').onclick = openProfileModal;
       $('copyUrlBtn').onclick = async () => {
         const url = isHttpOrigin(location.origin) ? location.origin : getActiveOrigin();
         if (await copyText(url)) $('copyUrlBtn').querySelector('.lbl').textContent = 'Copied';
