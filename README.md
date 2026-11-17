@@ -143,3 +143,12 @@ On the new phone choose "Link from another phone (show QR)". On a signed-in phon
 ## Voice speed
 
 The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and is remembered for the next voice message.
+
+## Chat features (links, replies, edits, blocking, zoom, big files)
+
+- **Links** are tappable. When you send one, your phone looks up its title/description and includes it in the encrypted message (receivers never contact the site). Turn off in Settings > Privacy > Link previews.
+- **Swipe left** on a message to reply.
+- **Edit** your own text messages for 20 minutes after sending (long-press > Edit). Edited messages show "edited".
+- **Block / unblock** from a contact's info (tap the name in a chat) or Settings > Privacy > Blocked users. Blocked people's messages, calls, typing and status are ignored; the composer is replaced by an Unblock bar.
+- **Zoom**: pinch, double-tap, mouse wheel or +/- buttons in the photo/video viewer.
+- **Large files (up to 100 MB)**: files over 3 MB are cut into 512 KB pieces, each encrypted separately (AES-256-GCM, own IV, signed, bound to message + position) and streamed. The sender sees live upload progress; the receiver sees receiving progress, missing pieces are re-requested automatically, and the file is joined and verified at the end. The sender should stay online until the receiver has it.

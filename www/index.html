@@ -3477,6 +3477,16 @@
             const fileSize = meta.fileSize || msg.fileSize || fileBytes.length;
             const caption = meta.caption || '';
             const replyTo = meta.replyTo || msg.replyTo || null;
+            if (meta.chunks > 0) {
+              let url = bigUrls.get(msg.id);
+              if (!url) {
+                const f = await bigStore.getFile(msg.id);
+                if (f && f.blob) { url = URL.createObjectURL(f.blob); bigUrls.set(msg.id, url); }
+              }
+              if (url) return { ...msg, mediaUrl: url, mimeType, fileName, fileSize, caption, replyTo, verified, chunks: meta.chunks };
+              const got = bigRecv[msg.id]?.got.size || 0;
+              return { ...msg, bigPending: true, chunks: meta.chunks, chunkGot: got, mimeType, fileName, fileSize, caption, replyTo, verified };
+            }
             const mediaUrl = URL.createObjectURL(new Blob([fileBytes], { type: mimeType }));
             return { ...msg, mediaUrl, mimeType, fileName, fileSize, caption, replyTo, verified };
           }
@@ -3731,6 +3741,7 @@
         delete store.deletedIds[roomId];
         saveLocalStore(store);
         mediaVault.delRoom(roomId);
+        bigStore.delRoom(roomId);
 
         state.rawMessages[roomId] = [];
         state.messagesByRoom[roomId] = [];
@@ -3765,6 +3776,7 @@
         store.deletedRooms[roomId] = Date.now();
         saveLocalStore(store);
         mediaVault.delRoom(roomId);
+        bigStore.delRoom(roomId);
 
         state.rooms = state.rooms.filter(r => r.id !== roomId);
         delete state.rawMessages[roomId];
@@ -4035,6 +4047,7 @@
         state.rawMessages[m.roomId] = [...(state.rawMessages[m.roomId] || []), m];
         const dec = await decryptMsg(m, room);
         state.messagesByRoom[m.roomId] = [...(state.messagesByRoom[m.roomId] || []), dec];
+        if (dec.bigPending && m.senderId !== state.identity.userId) startBigRecovery(dec);
         room.updatedAt = Math.max(room.updatedAt || 0, m.createdAt || Date.now());
         renderRoomsSoon();
         if (state.activeRoomId === m.roomId) renderMessagesSoon();
@@ -4172,6 +4185,7 @@
           if (store.reactions?.[d.roomId]) delete store.reactions[d.roomId][d.id];
           delete state.receipts[d.id];
           mediaVault.del(d.id);
+          bigStore.delMsg(d.id);
         }
         for (const [rid, ids] of Object.entries(gone)) {
           if (Array.isArray(store.messages[rid])) store.messages[rid] = store.messages[rid].filter(m => !ids.has(m.id));
@@ -4725,11 +4739,11 @@
         return false;
       }
 
-      const BLOCK_DROP_TYPES = new Set(['presence:update', 'typing:update', 'message:react', 'message:new', 'message:edit', 'call:incoming']);
+      const BLOCK_DROP_TYPES = new Set(['presence:update', 'typing:update', 'message:react', 'message:new', 'message:edit', 'call:incoming', 'chunk:send', 'chunk:req']);
       async function handleRelayEvent(d) {
         if (!d || !d.type) return;
         if (state.identity && BLOCK_DROP_TYPES.has(d.type)) {
-          const from = d.senderId || d.userId || d.fromUserId || d.caller?.id || d.message?.senderId || d.user?.id;
+          const from = d.senderId || d.userId || d.fromUserId || d.from || d.caller?.id || d.message?.senderId || d.user?.id;
           if (from && isBlocked(from)) return;
         }
         if (d.type === 'presence:update') {
@@ -4799,6 +4813,10 @@
           applyIncomingDelete(d);
         } else if (d.type === 'message:edit') {
           await applyIncomingEdit(d);
+        } else if (d.type === 'chunk:send') {
+          await onBigChunk(d);
+        } else if (d.type === 'chunk:req') {
+          await onChunkRequest(d);
         } else if (d.type === 'call:incoming') {
           if (d.caller?.id === state.identity.userId) return;
           state.activeCalls[d.call.roomId] = d.call;
@@ -5151,6 +5169,217 @@
         if (state.activeRoomId === d.roomId) renderMessagesSoon();
       }
 
+
+      // ───────── Large files: end-to-end encrypted 512 KB chunks ─────────
+      // A file bigger than a few MB is cut into 512 KB pieces. Each piece is encrypted on its own (AES-256-GCM,
+      // fresh IV, signed, and bound to its message + position) and sent one after another, so the phone never holds
+      // the whole file in memory and no single relay packet gets large. A small "manifest" message (name, size,
+      // piece count) goes first so the chat shows the file straight away. The receiver stores pieces on disk
+      // (IndexedDB), asks the sender again for any that went missing, and joins them once all have arrived.
+      const BIG_CHUNK = 512 * 1024;
+      const BIG_MAX = 100 * 1024 * 1024;
+      const BIG_THRESHOLD = 3 * 1024 * 1024;
+      const bigStore = (() => {
+        let dbp = null;
+        const open = () => dbp || (dbp = new Promise((resolve, reject) => {
+          try {
+            const req = indexedDB.open('sotto_big_v1', 1);
+            req.onupgradeneeded = () => {
+              req.result.createObjectStore('chunks', { keyPath: 'key' });
+              const f = req.result.createObjectStore('files', { keyPath: 'id' });
+              f.createIndex('roomId', 'roomId', { unique: false });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          } catch (e) { reject(e); }
+        }));
+        const run = async (stores, mode, fn) => {
+          const db = await open();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(stores, mode);
+            let out; try { out = fn(tx); } catch (e) { reject(e); return; }
+            tx.oncomplete = () => resolve(typeof out === 'function' ? out() : out);
+            tx.onerror = tx.onabort = () => reject(tx.error);
+          });
+        };
+        const rng = (msgId) => IDBKeyRange.bound(msgId + ':', msgId + ':￿');
+        return {
+          putChunk: (rec) => run('chunks', 'readwrite', tx => { tx.objectStore('chunks').put(rec); }),
+          getChunk: (msgId, i) => run('chunks', 'readonly', tx => { const r = tx.objectStore('chunks').get(`${msgId}:${i}`); return () => r.result || null; }),
+          chunkIndexes: async (msgId) => { try { return await run('chunks', 'readonly', tx => { const r = tx.objectStore('chunks').getAllKeys(rng(msgId)); return () => r.result.map(k => Number(String(k).split(':').pop())); }); } catch { return []; } },
+          delChunks: (msgId) => run('chunks', 'readwrite', tx => { tx.objectStore('chunks').delete(rng(msgId)); }).catch(() => {}),
+          putFile: (rec) => run('files', 'readwrite', tx => { tx.objectStore('files').put(rec); }),
+          getFile: async (id) => { try { return await run('files', 'readonly', tx => { const r = tx.objectStore('files').get(id); return () => r.result || null; }); } catch { return null; } },
+          delMsg: async (id) => { try { await run(['chunks', 'files'], 'readwrite', tx => { tx.objectStore('chunks').delete(rng(id)); tx.objectStore('files').delete(id); }); } catch {} },
+          delRoom: async (roomId) => {
+            try {
+              await run(['files'], 'readwrite', tx => {
+                const os = tx.objectStore('files');
+                const req = os.index('roomId').openKeyCursor(IDBKeyRange.only(roomId));
+                req.onsuccess = () => { const c = req.result; if (c) { os.delete(c.primaryKey); c.continue(); } };
+              });
+            } catch {}
+          }
+        };
+      })();
+      const bigUrls = new Map();       // msgId -> blob: URL of a finished file
+      const bigRecv = {};              // msgId -> { n, got:Set, last, tries, busy }
+      const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      const bigAad = (roomId, senderId, keyVersion, msgId, i, n) => `${roomId}:${senderId}:${keyVersion}:${msgId}:${i}:${n}`;
+      let bigRR = 0;
+      // Chunks go out on ONE relay at a time (rotating) instead of all three, to save bandwidth.
+      function publishBulk(topic, obj) {
+        const mesh = state.mqtt; if (!mesh || state.transport !== 'mqtt') return false;
+        const open = mesh.links.filter(l => l.client?.ws?.readyState === WebSocket.OPEN);
+        if (!open.length) return false;
+        const json = JSON.stringify(obj);
+        const body = `${MID_PREFIX}${mesh._newMid()}",${json.slice(1)}`;
+        return open[bigRR++ % open.length].client.publish(topic, body, false);
+      }
+      async function waitForRoom(maxMs) {
+        const t0 = Date.now();
+        while (Date.now() - t0 < maxMs) {
+          if (state.transport === 'mqtt' && state.mqtt?.ws?.readyState === WebSocket.OPEN) return true;
+          await sleep(400);
+        }
+        return false;
+      }
+      async function sendChunkRange(room, msgId, keyVersion, blob, n, indexes, onStep) {
+        const k = await getRoomKey(room, keyVersion);
+        if (!k) throw new Error('Waiting for room encryption key.');
+        for (let c = 0; c < indexes.length; c++) {
+          const i = indexes[c];
+          const buf = new Uint8Array(await blob.slice(i * BIG_CHUNK, (i + 1) * BIG_CHUNK).arrayBuffer());
+          const enc = await encryptPayload(k, buf, bigAad(room.id, state.identity.userId, keyVersion, msgId, i, n), state.identity.ecdsaPrivateKey);
+          const evt = { type: 'chunk:send', roomId: room.id, msgId, senderId: state.identity.userId, keyVersion, i, n, ...enc };
+          while (wsBuffered() > 1.5 * 1024 * 1024) await sleep(40);
+          if (!publishBulk(`${MESH_PREFIX}/rooms/${room.id}/msg`, evt)) {
+            if (!(await waitForRoom(60000))) throw new Error('Connection lost while sending the file.');
+            publishBulk(`${MESH_PREFIX}/rooms/${room.id}/msg`, evt);
+          }
+          if (onStep) onStep(c + 1, indexes.length);
+        }
+      }
+      async function sendBigFile(file, room, kind, k, up) {
+        const n = Math.ceil(file.size / BIG_CHUNK);
+        if (!(await waitForRoom(4000))) { showNotice('Large files need an internet connection. Try again when connected.'); return; }
+        const inp = $('msgInput');
+        const caption = inp.value.trim();
+        const msgId = 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+        const mimeType = (file.type || 'application/octet-stream').toLowerCase();
+        const fileName = file.name || (kind === 'video' ? 'video.mp4' : 'file');
+        setPendingUpload(room.id, up, 8, 'Encrypting…');
+        const frame = encodeAttachmentFrame({ fileName, fileSize: file.size, mimeType, chunks: n, chunkSize: BIG_CHUNK, ...(caption ? { caption } : {}), ...(state.replyTo ? { replyTo: state.replyTo } : {}) }, new Uint8Array(0));
+        const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
+        const enc = await encryptPayload(k, frame, aad, state.identity.ecdsaPrivateKey);
+        const msg = { id: msgId, roomId: room.id, senderId: state.identity.userId, kind, ...enc, keyVersion: room.keyVersion, createdAt: Date.now(), chunked: true, chunks: n };
+        await bigStore.putFile({ id: msgId, roomId: room.id, blob: file, name: fileName, mime: mimeType });
+        uploadProg.set(msgId, 0);
+        inp.value = ''; clearReplyTarget(); resizeMsgInput();
+        publishMessage(msg);
+        removePendingUpload(room.id, up);
+        showNotice(`Sending ${fmtBytes(file.size)} in ${n} encrypted pieces…`);
+        const all = Array.from({ length: n }, (_, i) => i);
+        try {
+          await sendChunkRange(room, msgId, room.keyVersion, file, n, all, (done, total) => {
+            const pct = Math.min(99, Math.round(done / total * 100));
+            updateProgDom(msgId, pct, `Uploading ${pct}%`);
+          });
+          while (wsBuffered() > 0) await sleep(100);
+          showNotice('File sent');
+        } catch (err) {
+          showNotice(err.message || 'File sending stopped.');
+        } finally {
+          uploadProg.delete(msgId);
+          updateProgDom(msgId, 100, 'Sent');
+          setTimeout(() => { if (state.activeRoomId === room.id) renderMessagesSoon(); }, 250);
+        }
+      }
+      // Receiver: store one piece, then join the file when every piece is here.
+      async function onBigChunk(d) {
+        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > 400 || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
+        if (d.senderId === state.identity.userId) return;
+        if (!state.rooms.some(r => r.id === d.roomId)) return;
+        if (isBlocked(d.senderId)) return;
+        const rec = bigRecv[d.msgId] || (bigRecv[d.msgId] = { n: d.n, got: new Set(), last: 0, tries: 0, busy: false });
+        if (rec.done || rec.got.has(d.i)) return;
+        await bigStore.putChunk({ key: `${d.msgId}:${d.i}`, msgId: d.msgId, i: d.i, n: d.n, senderId: d.senderId, keyVersion: d.keyVersion, iv: d.iv, ciphertext: d.ciphertext, signature: d.signature });
+        rec.got.add(d.i); rec.last = Date.now();
+        const pct = Math.min(99, Math.round(rec.got.size / rec.n * 100));
+        updateProgDom(d.msgId, pct, `Receiving ${pct}%`);
+        if (rec.got.size >= rec.n) assembleBig(d.msgId);
+      }
+      async function assembleBig(msgId) {
+        const rec = bigRecv[msgId];
+        if (!rec || rec.busy || rec.done) return;
+        let room = null, raw = null;
+        for (const r of state.rooms) { const f = (state.rawMessages[r.id] || []).find(x => x.id === msgId); if (f) { room = r; raw = f; break; } }
+        if (!raw || !raw.chunked) return; // manifest not here yet; assembled when it arrives
+        rec.busy = true;
+        try {
+          const k = await getRoomKey(room, raw.keyVersion);
+          if (!k) throw new Error('key');
+          const sender = (room.members || []).find(u => u.id === raw.senderId) || state.meshUsers.get(raw.senderId);
+          const man = await decryptMsg(raw, room);
+          const parts = [];
+          for (let i = 0; i < raw.chunks; i++) {
+            const c = await bigStore.getChunk(msgId, i);
+            if (!c) { rec.got.delete(i); throw new Error('missing'); }
+            const r = await decryptPayload(k, c.iv, c.ciphertext, bigAad(room.id, raw.senderId, raw.keyVersion, msgId, i, raw.chunks), c.signature, sender?.ecdsaPublicKey);
+            if (sender?.ecdsaPublicKey && !r.verified) throw new Error('bad');
+            parts.push(new Blob([r.bytes]));
+          }
+          const blob = new Blob(parts, { type: man.mimeType || 'application/octet-stream' });
+          if (man.fileSize && blob.size !== man.fileSize) throw new Error('size');
+          await bigStore.putFile({ id: msgId, roomId: room.id, blob, name: man.fileName, mime: man.mimeType });
+          await bigStore.delChunks(msgId);
+          rec.done = true;
+          const dec = await decryptMsg(raw, room);
+          state.messagesByRoom[room.id] = (state.messagesByRoom[room.id] || []).map(x => x.id === msgId ? dec : x);
+          if (state.activeRoomId === room.id) renderMessagesSoon();
+          renderRoomsSoon();
+        } catch (err) {
+          if (err.message === 'bad' || err.message === 'size') { await bigStore.delChunks(msgId); delete bigRecv[msgId]; showNotice('A received file piece failed verification and was discarded.'); }
+        } finally { if (bigRecv[msgId]) bigRecv[msgId].busy = false; }
+      }
+      // Receiver side of the manifest: count what is already on disk, then ask the sender for the rest.
+      async function startBigRecovery(dec) {
+        const id = dec.id;
+        let rec = bigRecv[id];
+        if (!rec) {
+          const have = await bigStore.chunkIndexes(id);
+          rec = bigRecv[id] = { n: dec.chunks, got: new Set(have), last: Date.now(), tries: 0, busy: false };
+        }
+        if (rec.got.size >= rec.n) { assembleBig(id); return; }
+        if (rec.timer) return;
+        rec.timer = setInterval(() => {
+          if (rec.done || rec.tries > 40) { clearInterval(rec.timer); return; }
+          if (Date.now() - rec.last < 9000) return;
+          if (state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
+          const missing = [];
+          for (let i = 0; i < rec.n && missing.length < 40; i++) if (!rec.got.has(i)) missing.push(i);
+          if (!missing.length) return;
+          rec.tries++; rec.last = Date.now();
+          state.mqtt.publish(`${MESH_PREFIX}/rooms/${dec.roomId}/msg`, { type: 'chunk:req', roomId: dec.roomId, msgId: id, to: dec.senderId, from: state.identity.userId, missing }, false);
+        }, 3000);
+      }
+      const bigServing = new Set();
+      async function onChunkRequest(d) {
+        if (!d || d.to !== state.identity.userId || !d.msgId || !Array.isArray(d.missing) || isBlocked(d.from)) return;
+        const room = state.rooms.find(r => r.id === d.roomId);
+        const raw = room && (state.rawMessages[d.roomId] || []).find(x => x.id === d.msgId);
+        if (!raw || !raw.chunked || raw.senderId !== state.identity.userId) return;
+        const key = d.msgId + ':' + d.missing.join(',');
+        if (bigServing.has(d.msgId)) return;
+        const f = await bigStore.getFile(d.msgId);
+        if (!f || !f.blob) return;
+        bigServing.add(d.msgId);
+        try {
+          const idx = d.missing.filter(i => Number.isInteger(i) && i >= 0 && i < raw.chunks).slice(0, 40);
+          await sendChunkRange(room, d.msgId, raw.keyVersion, f.blob, raw.chunks, idx, null);
+        } catch {} finally { bigServing.delete(d.msgId); }
+      }
+
       // ───────── Upload progress ─────────
       const uploadProg = new Map(); // msgId -> pct while the socket is still draining
       const pendingUploads = {};     // roomId -> [{id,name,size,kind,pct,label}]
@@ -5286,6 +5515,7 @@
         if (!state.deletedByRoom[d.roomId]) state.deletedByRoom[d.roomId] = {};
         state.deletedByRoom[d.roomId][d.msgId] = scope;
         mediaVault.del(d.msgId);
+        bigStore.delMsg(d.msgId); bigUrls.delete(d.msgId); delete bigRecv[d.msgId];
 
         if (scope === 'me') {
           if (Array.isArray(store.messages[d.roomId])) {
@@ -5709,6 +5939,20 @@
               errEl.style.cssText = 'font-size:12px;opacity:.75;font-style:italic';
               errEl.textContent = m.decryptError;
               bubble.appendChild(errEl);
+            } else if (m.bigPending) {
+              const mw = document.createElement('div');
+              mw.className = 'msg-media-wrap';
+              const card = document.createElement('div');
+              card.className = 'file-card';
+              const pct = m.chunks ? Math.min(99, Math.round((bigRecv[m.id]?.got.size || 0) / m.chunks * 100)) : 0;
+              card.innerHTML = `<span class="file-card-icon"><svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span><div class="file-card-meta"><div class="file-card-name">${escapeHtml(m.fileName || 'File')}</div><div class="file-card-sub mono">${escapeHtml(fmtBytes(m.fileSize || 0))}</div></div>`;
+              mw.appendChild(card);
+              const pr = document.createElement('div');
+              pr.className = 'msg-prog'; pr.dataset.prog = m.id;
+              pr.innerHTML = progHtml(pct, own ? 'Waiting…' : `Receiving ${pct}%`);
+              mw.appendChild(pr);
+              if (m.caption) { const cap = document.createElement('div'); cap.className = 'msg-caption'; cap.textContent = m.caption; mw.appendChild(cap); }
+              bubble.appendChild(mw);
             } else if (m.kind === 'voice' && m.audioUrl) {
               bubble.appendChild(buildVoicePlayer(m.audioUrl, m.durationMs));
             } else if (m.kind === 'image' && m.mediaUrl) {
@@ -5941,12 +6185,19 @@
         const kind = mode === 'media' ? (isVid ? 'video' : isImg ? 'image' : 'file') : 'file';
 
         const MAX_BYTES = 4 * 1024 * 1024;
-        if (!isImg && file.size > MAX_BYTES) {
-          return showNotice(`File exceeds the 4 MB encrypted relay limit (${fmtBytes(file.size)}).`);
+        const big = !isImg && file.size > BIG_THRESHOLD && !localOnly(room.id);
+        if (big && file.size > BIG_MAX) return showNotice(`File is too large. The limit is ${fmtBytes(BIG_MAX)} (${fmtBytes(file.size)}).`);
+        if (!big && !isImg && file.size > MAX_BYTES) {
+          return showNotice(localOnly(room.id) ? `This chat is on this phone only, so the limit is 4 MB (${fmtBytes(file.size)}).` : `File exceeds the 4 MB limit (${fmtBytes(file.size)}).`);
         }
 
         const up = { id: 'up_' + Math.random().toString(36).slice(2, 9), name: file.name || (kind === 'image' ? 'photo' : kind === 'video' ? 'video' : 'file'), size: file.size || 0, kind, pct: 3, label: 'Preparing…' };
         addPendingUpload(room.id, up);
+        if (big) {
+          try { await sendBigFile(file, room, kind, k, up); }
+          catch (err) { showNotice(err.message || 'Failed to send file.'); removePendingUpload(room.id, up); }
+          return;
+        }
         try {
           let bytes, mimeType, fileName;
           if (isImg) {
