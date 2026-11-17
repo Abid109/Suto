@@ -1755,7 +1755,7 @@
             <span>Generate keys &amp; enter</span>
           </button>
           <button id="setupModeBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Sign in with an account (use it on any phone)</button>
-          <button id="linkDeviceBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Link from another phone (show QR)</button>
+          <button id="linkDeviceBtn" class="btn-outline" type="button" style="width:100%;margin-top:8px">Link from another phone (scan QR)</button>
         </form>
         <div id="recoverBox" class="hidden" style="margin:12px 0;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-alt);display:flex;flex-direction:column;gap:8px">
           <div style="font-size:13px;font-weight:600">Recovery code</div>
@@ -8113,12 +8113,12 @@
         const pill = document.createElement('div'); pill.className = 'link-pill'; pill.textContent = 'Unlocked with your phone lock';
         const info = document.createElement('div');
         info.style.cssText = 'font-size:13px;color:var(--muted);line-height:1.55';
-        info.innerHTML = 'Move your account to another phone. On the <b>new phone</b>, choose <b>Link from another phone</b> on the sign-in screen: it shows an <b>orange device-link code</b>. Then scan that code here. Your keys travel end-to-end encrypted, straight between the two phones.';
+        info.innerHTML = 'Move your account to another phone. Tap <b>Show link QR code</b> here, then on the <b>new phone</b> choose <b>Link from another phone</b> on its sign-in screen and scan the <b>orange code</b>. You confirm a 4-digit check code here before anything is sent. Your keys travel end-to-end encrypted, straight between the two phones.';
         const scan = document.createElement('button');
         scan.type = 'button'; scan.id = 'deviceLinkScanBtn'; scan.className = 'btn-primary';
         scan.style.cssText = 'min-height:46px;border-radius:14px;font-weight:600';
-        scan.textContent = 'Scan the new phone\u2019s link code';
-        scan.onclick = () => openQrModal('scan', 'link');
+        scan.textContent = 'Show link QR code';
+        scan.onclick = () => openLinkShowModal();
         const warn = document.createElement('div');
         warn.style.cssText = 'font-size:12px;color:var(--muted)';
         warn.textContent = 'Linking gives the other phone full access to your account. The phone lock is asked again before anything is sent. This is different from the contact QR code, which only adds a friend.';
@@ -8625,59 +8625,60 @@
         const pub = await crypto.subtle.importKey('raw', raw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
         return crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, privKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       }
-      async function makeLinkRequest() {
+      // Signed-in phone (A) shows an orange QR holding a one-time session id and a throw-away public key.
+      // New phone (B) scans it, makes its own throw-away key, and answers with a "hello" on a one-time relay topic.
+      // Both phones show the same 4-digit check code; A asks for the phone lock, then encrypts the identity for B.
+      async function makeLinkOffer() {
         const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
         const tempPub = u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)));
         const sessionId = u8ToB64Url(crypto.getRandomValues(new Uint8Array(18)));
-        return { tempPriv: kp.privateKey, tempPub, sessionId, qr: JSON.stringify({ type: 'SOTTO_LINK_REQ', sessionId, tempPub }) };
+        return { tempPriv: kp.privateKey, tempPub, sessionId, qr: JSON.stringify({ type: 'SOTTO_LINK_OFFER', sessionId, tempPub }) };
       }
       function parseLinkRequest(raw) {
         const t = String(raw || '').trim();
         if (t[0] !== '{') return null;
         try {
           const o = JSON.parse(t);
-          if (o?.type !== 'SOTTO_LINK_REQ' || !isLinkSession(o.sessionId) || typeof o.tempPub !== 'string') return null;
+          if (o?.type !== 'SOTTO_LINK_OFFER' || !isLinkSession(o.sessionId) || typeof o.tempPub !== 'string') return null;
           const pk = b64UrlToU8(o.tempPub);
           if (pk.length !== 65 || pk[0] !== 4) return null;
           return { sessionId: o.sessionId, tempPub: o.tempPub };
         } catch { return null; }
       }
-      // Phone A: encrypt the identity for the scanning phone and publish it
-      async function sendLinkBundle(req) {
+      async function linkCheckCode(sessionId, helloPub) {
+        const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId + '|' + helloPub)));
+        return String(((h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3]) >>> 0) % 10000).padStart(4, '0');
+      }
+      // Phone A: encrypt the identity for the new phone that said hello, and publish it
+      async function sendLinkBundle(offer, hello, mesh) {
         if (!state.identity) throw new Error('Sign in first.');
-        const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
-        const key = await linkKey(eph.privateKey, req.tempPub);
+        const key = await linkKey(offer.tempPriv, hello.pub);
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const aad = new TextEncoder().encode('sotto-link|' + req.sessionId);
+        const aad = new TextEncoder().encode('sotto-link|' + offer.sessionId);
         const bundle = JSON.stringify({ identity: state.identity, ts: Date.now() });
         const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(bundle));
-        const msg = {
-          type: 'link:bundle', sessionId: req.sessionId,
-          pub: u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey))),
-          iv: b2b64(iv), ct: b2b64(new Uint8Array(ct))
-        };
-        const mesh = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnka_' + Math.random().toString(36).slice(2, 8));
-        try {
-          await mesh.connect(4500, 800);
-          if (!mesh.publish(linkTopic(req.sessionId), msg, true)) throw new Error('Could not reach the relay.');
-          await new Promise((r) => setTimeout(r, 1500));
-        } finally { mesh.close(); }
+        const msg = { type: 'link:bundle', sessionId: offer.sessionId, iv: b2b64(iv), ct: b2b64(new Uint8Array(ct)) };
+        if (!mesh.publish(linkTopic(offer.sessionId), msg, true)) throw new Error('Could not reach the relay.');
+        await new Promise((r) => setTimeout(r, 1500));
       }
       // Phone B: decrypt a bundle, returns the identity
-      async function openLinkBundle(msg, req) {
-        if (!msg || msg.type !== 'link:bundle' || msg.sessionId !== req.sessionId) throw new Error('Not for this session.');
-        const key = await linkKey(req.tempPriv, msg.pub);
-        const aad = new TextEncoder().encode('sotto-link|' + req.sessionId);
+      async function openLinkBundle(msg, sess) {
+        if (!msg || msg.type !== 'link:bundle' || msg.sessionId !== sess.sessionId) throw new Error('Not for this session.');
+        const key = await linkKey(sess.ephPriv, sess.offerPub);
+        const aad = new TextEncoder().encode('sotto-link|' + sess.sessionId);
         const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b642b(msg.iv), additionalData: aad }, key, b642b(msg.ct));
         const out = JSON.parse(new TextDecoder().decode(pt));
         const id = out?.identity;
         if (!id || !id.userId || !id.ecdhPrivateKey || !id.ecdsaPrivateKey || !id.handle) throw new Error('Bad identity.');
         return id;
       }
-      async function openLinkDeviceModal() {
-        let mesh = null, req = null, timer = null, tick = null, done = false;
-        const stop = () => { done = true; clearTimeout(timer); clearInterval(tick); try { mesh?.close(); } catch {} mesh = null; };
-        openModal('Link this phone', 'Scan this code with a phone that is already signed in to Sotto', (body) => {
+
+      // Main phone: Settings > Link a new device. Shows the orange QR and waits for the new phone.
+      async function openLinkShowModal() {
+        if (!state.identity) return;
+        let mesh = null, offer = null, timer = null, tick = null, done = false, hello = null;
+        const stop = () => { done = true; clearTimeout(timer); clearInterval(tick); try { mesh?.publish(linkTopic(offer.sessionId), '', true); } catch {} try { mesh?.close(); } catch {} mesh = null; };
+        openModal('Link a new phone', 'Show this orange code to the new phone', (body) => {
           activeModalCleanup = stop;
           const wrap = document.createElement('div');
           wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;align-items:center';
@@ -8688,45 +8689,67 @@
           status.id = 'linkStatus'; status.style.cssText = 'font-size:13px;color:var(--muted);text-align:center';
           const how = document.createElement('div');
           how.style.cssText = 'font-size:12px;color:var(--muted);text-align:center';
-          how.textContent = 'On your other phone: open Settings > Link a new device (phone lock needed). Your keys travel encrypted straight between the two phones.';
+          how.textContent = 'On the new phone, choose "Link from another phone" on the sign-in screen and scan this code. Your keys travel end-to-end encrypted, straight between the two phones.';
+          const confirm = document.createElement('div');
+          confirm.className = 'qr-result-card hidden'; confirm.id = 'linkConfirm';
+          confirm.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:100%';
           const again = document.createElement('button');
           again.type = 'button'; again.className = 'btn-outline'; again.textContent = 'New code'; again.classList.add('hidden');
-          wrap.append(pill, frame, status, how, again);
+          wrap.append(pill, frame, status, how, confirm, again);
           body.appendChild(wrap);
 
+          const showConfirm = async () => {
+            const code = await linkCheckCode(offer.sessionId, hello.pub);
+            confirm.classList.remove('hidden'); confirm.innerHTML = '';
+            const h = document.createElement('div'); h.style.cssText = 'font-size:15px;font-weight:700'; h.textContent = 'A new phone wants to link';
+            const d = document.createElement('div'); d.style.cssText = 'font-size:13px;color:var(--muted)';
+            d.textContent = `It must show this check code: only continue if it matches and the phone is yours. This gives it full access to @${state.identity.handle} and your keys.`;
+            const c = document.createElement('div'); c.id = 'linkCheckCode'; c.className = 'mono'; c.style.cssText = 'font-size:32px;font-weight:800;letter-spacing:.2em;text-align:center'; c.textContent = code;
+            const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
+            const go = document.createElement('button'); go.type = 'button'; go.id = 'linkGoBtn'; go.className = 'btn-primary'; go.style.flex = '1'; go.textContent = 'Link phone';
+            const no = document.createElement('button'); no.type = 'button'; no.className = 'btn-outline'; no.textContent = 'Cancel';
+            go.onclick = async () => {
+              go.disabled = true; go.textContent = 'Unlock…';
+              if (!(await requirePhoneLock('Confirm linking a new phone', true))) { go.disabled = false; go.textContent = 'Link phone'; return showNotice('Phone lock not confirmed. Nothing was sent.'); }
+              go.textContent = 'Sending…';
+              try { await sendLinkBundle(offer, hello, mesh); stop(); closeModal(); showNotice('Sent. The new phone is opening your account.'); }
+              catch (err) { go.disabled = false; go.textContent = 'Link phone'; showNotice(err.message || 'Could not link. Try again.'); }
+            };
+            no.onclick = () => { hello = null; confirm.classList.add('hidden'); status.textContent = 'Waiting for the new phone…'; };
+            row.append(go, no);
+            confirm.append(h, d, c, row);
+            status.textContent = 'Check the code, then confirm.';
+          };
+
           const begin = async () => {
-            stop(); done = false; again.classList.add('hidden');
+            if (mesh) { try { mesh.close(); } catch {} mesh = null; }
+            clearTimeout(timer); clearInterval(tick); done = false; hello = null; again.classList.add('hidden'); confirm.classList.add('hidden');
             status.textContent = 'Preparing…';
-            try { req = await makeLinkRequest(); } catch { status.textContent = 'This browser cannot do secure linking.'; return; }
-            renderQrToCanvas(canvas, req.qr);
+            try { offer = await makeLinkOffer(); } catch { status.textContent = 'This browser cannot do secure linking.'; return; }
+            renderQrToCanvas(canvas, offer.qr);
             const startedAt = Date.now();
-            const expire = () => { stop(); status.dataset.waiting = ''; status.textContent = 'Code expired.'; again.classList.remove('hidden'); };
+            const expire = () => { stop(); status.dataset.waiting = ''; status.textContent = 'Code expired.'; confirm.classList.add('hidden'); again.classList.remove('hidden'); };
             tick = setInterval(() => {
               const left = Math.max(0, Math.ceil((LINK_TTL_MS - (Date.now() - startedAt)) / 1000));
-              if (!done && status.dataset.waiting) status.textContent = `Waiting for the other phone… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+              if (!done && status.dataset.waiting && !hello) status.textContent = `Waiting for the new phone… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
             }, 1000);
             timer = setTimeout(expire, LINK_TTL_MS);
             try {
-              const m = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnkb_' + Math.random().toString(36).slice(2, 8));
+              const m = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnka_' + Math.random().toString(36).slice(2, 8));
               mesh = m;
               await m.connect(5000, 1000);
               if (done) { m.close(); return; }
               m.onMessage = async (t, pl) => {
-                if (done || t !== linkTopic(req.sessionId) || !pl) return;
+                if (done || hello || t !== linkTopic(offer.sessionId) || !pl) return;
                 let msg; try { msg = JSON.parse(pl); } catch { return; }
-                try {
-                  const id = await openLinkBundle(msg, req);
-                  if (done) return;
-                  done = true; status.dataset.waiting = '';
-                  status.textContent = 'Linked. Opening your account…';
-                  try { m.publish(linkTopic(req.sessionId), '', true); } catch {}   // clear the one-time message
-                  safeStorage.set(IDENTITY_KEY, JSON.stringify(id));
-                  setTimeout(() => { stop(); location.reload(); }, 400);
-                } catch { /* not our message: keep waiting */ }
+                if (msg?.type !== 'link:hello' || msg.sessionId !== offer.sessionId) return;
+                try { const pk = b64UrlToU8(msg.pub); if (pk.length !== 65 || pk[0] !== 4) return; } catch { return; }
+                hello = { pub: msg.pub };
+                await showConfirm();
               };
-              m.subscribe(linkTopic(req.sessionId));
+              m.subscribe(linkTopic(offer.sessionId));
               status.dataset.waiting = '1';
-              status.textContent = 'Waiting for the other phone…';
+              status.textContent = 'Waiting for the new phone…';
             } catch {
               status.dataset.waiting = '';
               status.textContent = 'Could not reach the relay. Check your internet and try again.';
@@ -8735,6 +8758,115 @@
           };
           again.onclick = begin;
           begin();
+        });
+      }
+
+      // New phone: sign-in screen > "Link from another phone". Scans the orange code from the main phone.
+      async function openLinkScanModal() {
+        let camStream = null, loop = null, busy = false, finished = false, mesh = null, timer = null;
+        const stopCam = () => { clearTimeout(loop); loop = null; if (camStream) { try { camStream.getTracks().forEach(t => t.stop()); } catch {} camStream = null; } };
+        const stop = () => { finished = true; stopCam(); clearTimeout(timer); try { mesh?.publish && sessRef.sessionId && mesh.publish(linkTopic(sessRef.sessionId), '', true); } catch {} try { mesh?.close(); } catch {} mesh = null; };
+        const sessRef = {};
+        openModal('Link this phone', 'Scan the orange code shown on your main phone', (body) => {
+          activeModalCleanup = stop;
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px';
+          const pill = document.createElement('div'); pill.className = 'link-pill'; pill.textContent = 'Device linking · scan the orange code';
+          const box = document.createElement('div'); box.className = 'qr-scanner-box';
+          const video = document.createElement('video'); video.autoplay = true; video.playsInline = true; video.muted = true;
+          const reticle = document.createElement('div'); reticle.className = 'qr-reticle link';
+          box.append(video, reticle);
+          const status = document.createElement('div'); status.id = 'linkStatus'; status.className = 'qr-scan-status'; status.textContent = 'Starting camera...';
+          const codeBox = document.createElement('div'); codeBox.id = 'linkCheckCodeNew'; codeBox.className = 'mono hidden';
+          codeBox.style.cssText = 'font-size:34px;font-weight:800;letter-spacing:.2em;text-align:center';
+          const imgInp = document.createElement('input'); imgInp.type = 'file'; imgInp.accept = 'image/*'; imgInp.className = 'hidden';
+          const ctrl = document.createElement('div'); ctrl.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+          const up = document.createElement('button'); up.type = 'button'; up.className = 'btn-outline'; up.style.cssText = 'flex:1;height:40px'; up.textContent = 'Scan QR image'; up.onclick = () => imgInp.click();
+          ctrl.append(up);
+          const pasteRow = document.createElement('div'); pasteRow.style.cssText = 'display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--border)';
+          const pasteInp = document.createElement('input'); pasteInp.id = 'linkPasteInp'; pasteInp.placeholder = 'Or paste the link code'; pasteInp.className = 'mono'; pasteInp.style.cssText = 'flex:1;min-width:0;height:40px;padding:0 12px;font-size:12px';
+          const pasteBtn = document.createElement('button'); pasteBtn.type = 'button'; pasteBtn.id = 'linkPasteBtn'; pasteBtn.className = 'btn-outline'; pasteBtn.style.height = '40px'; pasteBtn.textContent = 'Use';
+          pasteRow.append(pasteInp, pasteBtn);
+          wrap.append(pill, box, status, codeBox, imgInp, ctrl, pasteRow);
+          body.appendChild(wrap);
+
+          const handle = async (raw) => {
+            if (finished || sessRef.sessionId) return false;
+            const offer = parseLinkRequest(raw);
+            if (!offer) { showNotice('That is not a device-link code. Show the orange code from Settings > Link a new device on your main phone.'); return false; }
+            finished = false; stopCam();
+            box.classList.add('hidden'); ctrl.classList.add('hidden'); pasteRow.classList.add('hidden');
+            status.textContent = 'Connecting…';
+            try {
+              const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+              const pub = u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey)));
+              Object.assign(sessRef, { sessionId: offer.sessionId, offerPub: offer.tempPub, ephPriv: eph.privateKey });
+              const m = new MqttMesh(BUILTIN_WSS_RELAYS, 'sotto_lnkb_' + Math.random().toString(36).slice(2, 8));
+              mesh = m;
+              await m.connect(5000, 1000);
+              m.onMessage = async (t, pl) => {
+                if (finished || t !== linkTopic(offer.sessionId) || !pl) return;
+                let msg; try { msg = JSON.parse(pl); } catch { return; }
+                if (msg?.type !== 'link:bundle') return;
+                try {
+                  const id = await openLinkBundle(msg, sessRef);
+                  finished = true;
+                  status.textContent = 'Linked. Opening your account…';
+                  try { m.publish(linkTopic(offer.sessionId), '', true); } catch {}
+                  safeStorage.set(IDENTITY_KEY, JSON.stringify(id));
+                  setTimeout(() => { stop(); location.reload(); }, 400);
+                } catch { /* not for us: keep waiting */ }
+              };
+              m.subscribe(linkTopic(offer.sessionId));
+              m.publish(linkTopic(offer.sessionId), { type: 'link:hello', sessionId: offer.sessionId, pub }, true);
+              codeBox.textContent = await linkCheckCode(offer.sessionId, pub);
+              codeBox.classList.remove('hidden');
+              status.textContent = 'Check that your main phone shows this same code, then tap Link phone there.';
+              timer = setTimeout(() => { if (!finished) { status.textContent = 'This code expired. Close this and try again.'; } }, LINK_TTL_MS);
+              return true;
+            } catch {
+              sessRef.sessionId = null;
+              box.classList.remove('hidden'); ctrl.classList.remove('hidden'); pasteRow.classList.remove('hidden');
+              status.textContent = 'Could not reach the relay. Check your internet and scan again.';
+              try { mesh?.close(); } catch {} mesh = null;
+              startCam();
+              return false;
+            }
+          };
+          pasteBtn.onclick = () => handle(pasteInp.value);
+
+          const scratch = document.createElement('canvas');
+          const sctx = scratch.getContext('2d', { willReadFrequently: true });
+          const detP = createQrDetector();
+          imgInp.onchange = async (e) => {
+            const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+            const url = URL.createObjectURL(f); const img = new Image();
+            img.onload = async () => { try { const d = await detP; if (!d) return showNotice('QR decoder unavailable offline.'); const v = await d(img, scratch, sctx); if (!v) return showNotice('No QR code detected in this image.'); await handle(v); } finally { URL.revokeObjectURL(url); } };
+            img.onerror = () => { URL.revokeObjectURL(url); showNotice('Could not open image.'); };
+            img.src = url;
+          };
+          const startCam = async () => {
+            if (!navigator.mediaDevices?.getUserMedia) { status.textContent = 'Camera needs HTTPS. Use "Scan QR image" or paste the code.'; return; }
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+              if (finished || $('modalBackdrop').classList.contains('hidden')) { stream.getTracks().forEach(t => t.stop()); return; }
+              camStream = stream; video.srcObject = stream; await video.play().catch(() => {});
+              const d = await detP;
+              if (!d) { status.textContent = 'Live scanner unavailable here. Use "Scan QR image" or paste the code.'; return; }
+              status.textContent = 'Point the camera at the orange code on your main phone';
+              const tick = async () => {
+                if (!camStream || finished || sessRef.sessionId) return;
+                if (!busy && video.readyState >= 2) {
+                  busy = true;
+                  try { const v = await d(video, scratch, sctx); if (v && await handle(v)) return; } catch {}
+                  busy = false;
+                }
+                loop = setTimeout(tick, 180);
+              };
+              loop = setTimeout(tick, 220);
+            } catch { status.textContent = 'Camera access denied or unavailable. Use "Scan QR image" or paste the code.'; }
+          };
+          startCam();
         });
       }
 
@@ -8786,13 +8918,7 @@
             const raw = String(rawText || '').trim();
             if (!raw) return false;
             const linkReq = parseLinkRequest(raw);
-            if (linkReq && !isLink) { showNotice('That is a device-link code. Open Settings > Link a new device to scan it.'); return false; }
-            if (linkReq) {
-              stopScanner();
-              scannedResult = { kind: 'link', req: linkReq };
-              renderPanel();
-              return true;
-            }
+            if (linkReq && !isLink) { showNotice('That is a device-link code. Scan it from the sign-in screen of the new phone (Link from another phone).'); return false; }
             if (linkMode) { showNotice('That is not a device-link code. On the new phone choose "Link from another phone".'); return false; }
             try {
               const user = decodeContactCode(raw);
@@ -8924,29 +9050,6 @@
 
           const renderScanTab = async () => {
             stopScanner();
-            if (scannedResult?.kind === 'link') {
-              const lc = document.createElement('div');
-              lc.className = 'qr-result-card';
-              lc.style.cssText = 'display:flex;flex-direction:column;gap:10px';
-              const h = document.createElement('div'); h.style.cssText = 'font-size:15px;font-weight:700'; h.textContent = 'Link a new phone?';
-              const d = document.createElement('div'); d.style.cssText = 'font-size:13px;color:var(--muted)';
-              d.textContent = `This gives that phone full access to your account (@${state.identity.handle}) and your keys. Only continue if it is your own phone and you are holding it right now.`;
-              const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
-              const go = document.createElement('button'); go.type = 'button'; go.id = 'linkGoBtn'; go.className = 'btn-primary'; go.style.flex = '1'; go.textContent = 'Link phone';
-              const no = document.createElement('button'); no.type = 'button'; no.className = 'btn-outline'; no.textContent = 'Cancel';
-              go.onclick = async () => {
-                go.disabled = true; go.textContent = 'Unlock…';
-                if (!(await requirePhoneLock('Confirm linking a new phone', true))) { go.disabled = false; go.textContent = 'Link phone'; return showNotice('Phone lock not confirmed. Nothing was sent.'); }
-                go.textContent = 'Sending…';
-                try { await sendLinkBundle(scannedResult.req); closeModal(); showNotice('Sent. The other phone is opening your account.'); }
-                catch (err) { go.disabled = false; go.textContent = 'Link phone'; showNotice(err.message || 'Could not link. Try again.'); }
-              };
-              no.onclick = () => { scannedResult = null; renderPanel(); };
-              row.append(go, no);
-              lc.append(h, d, row);
-              panel.appendChild(lc);
-              return;
-            }
             if (scannedResult?.kind === 'contact') {
               const u = scannedResult.user;
               const resCard = document.createElement('div');
@@ -10057,7 +10160,7 @@
         finally { btn.disabled = false; btn.textContent = 'Recover account'; }
       };
       $('forgotBtn').onclick = () => $('importInput').click();
-      $('linkDeviceBtn').onclick = () => openLinkDeviceModal();
+      $('linkDeviceBtn').onclick = () => openLinkScanModal();
 
       // ── encrypted chat-list snapshot ──
       const ACCOUNT_SNAPSHOT_LIMIT = 110000; // characters; relays reject very large retained messages
