@@ -212,3 +212,15 @@ The sticker panel has four tabs: **Emoji**, **Stickers** (GIPHY transparent stic
 ## Message order
 
 Messages are always shown in the order they were sent, even when they arrive late or in a different order (relay mailbox, history sync, reconnects). A message with a time far in the future (a phone with a wrong clock) is placed at the time it arrived instead of sticking at the bottom.
+
+## Built-in call relay (TURN)
+
+Calls use a relay automatically, so they connect across mobile data and strict networks with nothing to set up. The app fetches relay credentials from a Supabase function (`supabase/functions/turn`) that holds your Metered account details.
+
+1. Create a free account at metered.ca. Note your app name (the part before `.metered.live`) and your API key (dashboard > TURN Server).
+2. Deploy: `supabase functions deploy turn --no-verify-jwt`, then `supabase secrets set METERED_APP=<name> METERED_API_KEY=<key>`. (Or paste `index.ts` into Edge Functions in the dashboard, turn Verify JWT off, and add the two secrets there.)
+
+A relay typed in Settings > Privacy still takes priority. Calls remain end-to-end encrypted; the relay only forwards encrypted packets.
+
+## Group members
+Tap the group name > **Members** to see everyone in the group. The person who created the group is the **admin**: they can **Remove** people (the group key changes, so the removed person cannot read anything sent afterwards, their old invite code stops working, and their phone drops the group). Anyone can **Add** people they have already added as contacts, and **Leave group**. If the admin leaves, the group passes to the next member.
