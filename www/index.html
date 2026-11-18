@@ -1097,6 +1097,13 @@
     .gif-grid { columns: 3; column-gap: 6px; }
     .gif-grid img { width: 100%; display: block; margin-bottom: 6px; border-radius: 8px; cursor: pointer; background: var(--surface-alt); }
     .sp-search { width: 100%; margin-bottom: 8px; }
+    /* GIF search bar: outlined pill with a solid round-ended search button */
+    .gif-searchbar { display: flex; align-items: stretch; height: 44px; margin-bottom: 10px; border: 2.5px solid var(--text); border-radius: 999px; overflow: hidden; background: var(--surface, #fff); }
+    .gif-searchbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); padding: 0 16px; font-size: 15px; border-radius: 0; height: auto; margin: 0; box-shadow: none; -webkit-appearance: none; appearance: none; }
+    .gif-searchbar input::-webkit-search-cancel-button { display: none; }
+    .gif-searchbar button { flex: 0 0 56px; border: 0; background: var(--text); color: var(--bg); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; border-radius: 0 999px 999px 0; }
+    .gif-searchbar button svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+    .gif-searchbar:focus-within { box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.25); }
     .sp-note { font-size: 12px; color: var(--muted); line-height: 1.5; padding: 4px 2px; }
     .voice-bar { height: 5px; border-radius: 3px; background: rgba(127, 127, 127, 0.28); overflow: hidden; cursor: pointer; }
     .voice-fill { height: 100%; background: currentColor; width: 0%; }
@@ -10662,10 +10669,14 @@
           body.append(note, inp, save);
           return;
         }
-        const search = document.createElement('input'); search.type = 'search'; search.className = 'sp-search'; search.placeholder = 'Search GIFs'; search.autocomplete = 'off';
+        const search = document.createElement('input'); search.type = 'search'; search.placeholder = 'Search GIFs'; search.autocomplete = 'off'; search.setAttribute('aria-label', 'Search GIFs'); search.enterKeyHint = 'search';
+        const sbar = document.createElement('div'); sbar.className = 'gif-searchbar';
+        const sbtn = document.createElement('button'); sbtn.type = 'button'; sbtn.setAttribute('aria-label', 'Search');
+        sbtn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="15.5" y1="15.5" x2="21" y2="21"></line></svg>';
+        sbar.append(search, sbtn);
         const grid = document.createElement('div'); grid.className = 'gif-grid';
         const status = document.createElement('div'); status.className = 'sp-note';
-        body.append(search, grid, status);
+        body.append(sbar, grid, status);
         const load = async (q) => {
           status.textContent = 'Loading…'; grid.innerHTML = '';
           try {
@@ -10697,6 +10708,9 @@
           } catch { status.textContent = 'Could not load GIFs. Check your connection.'; }
         };
         search.oninput = () => { clearTimeout(gifTimer); gifTimer = setTimeout(() => load(search.value.trim()), 450); };
+        const goSearch = () => { clearTimeout(gifTimer); load(search.value.trim()); search.blur && 0; };
+        sbtn.onclick = goSearch;
+        search.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); goSearch(); } };
         load('');
       }
       $('stickerBtn').onclick = (e) => {
