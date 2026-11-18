@@ -47,6 +47,31 @@ if (!xml.includes('.SottoService')) {
         <receiver android:name=".SottoActionReceiver" android:exported="false" />
     </application>`);
 }
+// "Share to Sotto": appear in other apps' share sheet, with recent chats as direct targets.
+if (!xml.includes('android.intent.action.SEND"')) {
+  xml = xml.replace('</activity>', `            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/sotto_shortcuts" />
+        </activity>`);
+}
+const xmlDir = path.join('android', 'app', 'src', 'main', 'res', 'xml');
+fs.mkdirSync(xmlDir, { recursive: true });
+fs.writeFileSync(path.join(xmlDir, 'sotto_shortcuts.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="app.sotto.messenger.MainActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="app.sotto.messenger.directshare" />
+    </share-target>
+</shortcuts>
+`);
 if (!xml.includes('windowSoftInputMode')) xml = xml.replace('<activity', '<activity android:windowSoftInputMode="adjustResize"');
 fs.writeFileSync(manifestPath, xml);
 

@@ -190,3 +190,11 @@ Changing the theme, bubble colour or wallpaper in a chat (chat info > Appearance
 ## Voice notes
 
 While recording, the stop button lets you listen back with the waveform before sending (or delete it). Voice messages show their real waveform, and tapping it jumps to that point.
+
+## Share to Sotto from other apps
+
+Sotto appears in the Android share sheet (Facebook, Instagram, the gallery, the browser...). Your most recent chats are also listed there as direct targets, so you can tap a person and the text, link, photo or video is sent to that chat straight away (encrypted like any attachment). If you pick Sotto itself, you choose the chat in a "Send to…" list. Files up to 200 MB are supported.
+
+## "Not delivered"
+
+A message is only marked "Not delivered" when the other person is online right now and still got nothing after 20 seconds. If they are offline it stays "Sent" and arrives when they are back online. Very large attachments are not kept on the relay, so they are sent again automatically as soon as the other person comes online.
