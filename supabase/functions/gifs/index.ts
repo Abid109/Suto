@@ -31,19 +31,20 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
   const limit = Math.min(30, Math.max(1, Number(url.searchParams.get('limit')) || 24));
+  const kind = url.searchParams.get('type') === 'stickers' ? 'stickers' : 'gifs';   // transparent GIPHY stickers or normal GIFs
   const api = q
-    ? `https://api.giphy.com/v1/gifs/search?q=${encodeURIComponent(q)}&`
-    : 'https://api.giphy.com/v1/gifs/trending?';
+    ? `https://api.giphy.com/v1/${kind}/search?q=${encodeURIComponent(q)}&`
+    : `https://api.giphy.com/v1/${kind}/trending?`;
   try {
     const r = await fetch(`${api}api_key=${encodeURIComponent(key)}&limit=${limit}&rating=pg-13`);
     if (!r.ok) return json({ error: 'upstream ' + r.status }, 502);
     const j = await r.json();
     const data = (j.data || []).map((d: any) => ({
-      title: String(d.title || 'GIF').slice(0, 80),
+      title: String(d.title || (kind === 'stickers' ? 'Sticker' : 'GIF')).slice(0, 80),
       small: d.images?.fixed_width_small?.url || d.images?.fixed_width?.url || '',
       full: d.images?.fixed_width?.url || d.images?.original?.url || '',
     })).filter((d: any) => d.small && d.full);
-    return json({ data }, 200, { 'cache-control': 'public, max-age=300' });
+    return json({ type: kind, data }, 200, { 'cache-control': 'public, max-age=300' });
   } catch {
     return json({ error: 'upstream unreachable' }, 502);
   }

@@ -1097,6 +1097,11 @@
     .gif-grid { columns: 3; column-gap: 6px; }
     .gif-grid img { width: 100%; display: block; margin-bottom: 6px; border-radius: 8px; cursor: pointer; background: var(--surface-alt); }
     .sp-search { width: 100%; margin-bottom: 8px; }
+    .sp-tab { padding: 0 4px; white-space: nowrap; }
+    .stk-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .stk-grid img, .stk-add { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 12px; background: var(--surface-alt); cursor: pointer; display: block; }
+    .stk-add { border: 2px dashed var(--border); color: var(--muted); font-size: 28px; display: flex; align-items: center; justify-content: center; }
+    .gif-grid.stickers img { background: repeating-conic-gradient(var(--surface-alt) 0 25%, transparent 0 50%) 50% / 16px 16px; }
     /* GIF search bar: outlined pill with a solid round-ended search button */
     .gif-searchbar { display: flex; align-items: stretch; height: 44px; margin-bottom: 10px; border: 2.5px solid var(--text); border-radius: 999px; overflow: hidden; background: var(--surface, #fff); }
     .gif-searchbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); padding: 0 16px; font-size: 15px; border-radius: 0; height: auto; margin: 0; box-shadow: none; -webkit-appearance: none; appearance: none; }
@@ -1944,8 +1949,10 @@
         <footer class="composer">
           <div id="stickerPanel" class="sticker-panel hidden">
             <div class="sp-tabs">
-              <button type="button" class="sp-tab active" id="spTabStickers">Stickers</button>
+              <button type="button" class="sp-tab active" id="spTabStickers">Emoji</button>
+              <button type="button" class="sp-tab" id="spTabGiphy">Stickers</button>
               <button type="button" class="sp-tab" id="spTabGifs">GIFs</button>
+              <button type="button" class="sp-tab" id="spTabMine" aria-label="My stickers">&#9733; Mine</button>
             </div>
             <div class="sp-body" id="spBody"></div>
           </div>
@@ -5730,6 +5737,15 @@
             dlBtn.innerHTML = '<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg><span>Download</span>';
             dlBtn.onclick = () => closeMsgActionMenu();
             list.appendChild(dlBtn);
+          }
+
+          if (m.kind === 'image' && m.mediaUrl && (m.sticker || m.gif)) {
+            const stBtn = document.createElement('button');
+            stBtn.type = 'button';
+            stBtn.className = 'msg-action-item';
+            stBtn.innerHTML = '<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 15 9 22 9.5 17 14.5 18.5 22 12 18 5.5 22 7 14.5 2 9.5 9 9"></polygon></svg><span>Add to my stickers</span>';
+            stBtn.onclick = () => { closeMsgActionMenu(); addStickerFromUrl(m.mediaUrl); };
+            list.appendChild(stBtn);
           }
 
           const copyContent = m.text || m.caption || '';
@@ -10863,20 +10879,23 @@
         closeStickerPanel();
         await sendAttachment(await stickerFile(emoji), 'media', { sticker: true, noCaption: true });
       }
-      async function sendGif(url) {
+      async function sendGif(url, asSticker) {
         closeStickerPanel();
         try {
           const r = await fetch(url);
           const blob = await r.blob();
           if (blob.size > 3.5 * 1024 * 1024) return showNotice('That GIF is too large. Pick a smaller one.');
-          await sendAttachment(new File([blob], 'animation.gif', { type: 'image/gif' }), 'media', { gif: true, noCaption: true });
+          await sendAttachment(new File([blob], asSticker ? 'sticker.gif' : 'animation.gif', { type: 'image/gif' }), 'media', asSticker ? { sticker: true, gif: true, noCaption: true } : { gif: true, noCaption: true });
         } catch { showNotice('Could not load that GIF. Check your connection.'); }
       }
       function renderStickerPanel() {
         const body = $('spBody');
         $('spTabStickers').classList.toggle('active', spMode === 'stickers');
+        $('spTabGiphy').classList.toggle('active', spMode === 'stickers-giphy');
         $('spTabGifs').classList.toggle('active', spMode === 'gifs');
+        $('spTabMine').classList.toggle('active', spMode === 'mine');
         body.innerHTML = '';
+        if (spMode === 'mine') { renderMyStickers(body); return; }
         if (spMode === 'stickers') {
           const g = document.createElement('div'); g.className = 'sp-grid';
           for (const e of STICKERS) {
@@ -10888,57 +10907,139 @@
           body.appendChild(g);
           return;
         }
+        renderGiphy(spMode === 'stickers-giphy' ? 'stickers' : 'gifs');
+      }
+
+      // ── my stickers (saved on this phone, like WhatsApp): add from the gallery, from any sticker/GIF in a chat, or from GIPHY ──
+      const STK_MAX = 120;
+      const stkDb = () => new Promise((res, rej) => {
+        const rq = indexedDB.open('sotto_stickers_v1', 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore('st', { keyPath: 'id' });
+        rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+      });
+      const stkTx = async (mode, fn) => { const db = await stkDb(); return new Promise((res, rej) => { const tx = db.transaction('st', mode); const r = fn(tx.objectStore('st')); tx.oncomplete = () => { db.close(); res(r && r.result); }; tx.onerror = () => { db.close(); rej(tx.error); }; }); };
+      const stkList = async () => ((await stkTx('readonly', (st) => st.getAll())) || []).sort((a, b) => b.t - a.t);
+      async function stickerNormalize(blob) {
+        const t = (blob.type || '').toLowerCase();
+        if (t === 'image/gif' || t === 'image/webp') {
+          if (blob.size > 2 * 1024 * 1024) throw new Error('That sticker is too large (max 2 MB).');
+          return blob;
+        }
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Could not read that image.')); im.src = url; });
+          const c = document.createElement('canvas'); c.width = c.height = 512;
+          const g = c.getContext('2d'); const k = Math.min(512 / img.width, 512 / img.height);
+          g.drawImage(img, (512 - img.width * k) / 2, (512 - img.height * k) / 2, img.width * k, img.height * k);
+          return await new Promise((res, rej) => c.toBlob((b) => b ? res(b) : rej(new Error('Could not convert that image.')), 'image/png'));
+        } finally { URL.revokeObjectURL(url); }
+      }
+      async function addMySticker(blob) {
+        try {
+          const list = await stkList();
+          if (list.length >= STK_MAX) return showNotice('You can keep up to ' + STK_MAX + ' stickers. Remove one first.');
+          const b = await stickerNormalize(blob);
+          const buf = await b.arrayBuffer();
+          const dup = list.find((x) => x.size === buf.byteLength && x.mime === (b.type || 'image/png'));
+          if (dup) return showNotice('Already in My stickers.');
+          await stkTx('readwrite', (st) => st.put({ id: 'stk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t: Date.now(), mime: b.type || 'image/png', size: buf.byteLength, data: buf }));
+          showNotice('Added to My stickers');
+          if (spMode === 'mine' && !$('stickerPanel').classList.contains('hidden')) renderStickerPanel();
+        } catch (e) { showNotice(e.message || 'Could not add that sticker.'); }
+      }
+      async function addStickerFromUrl(url) {
+        try { await addMySticker(await (await fetch(url)).blob()); } catch { showNotice('Could not save that sticker.'); }
+      }
+      async function renderMyStickers(body) {
+        const note = document.createElement('div'); note.className = 'sp-note';
+        note.textContent = 'Your stickers stay on this phone. Tap to send, press and hold to remove.';
+        const grid = document.createElement('div'); grid.className = 'stk-grid';
+        const add = document.createElement('button'); add.type = 'button'; add.className = 'stk-add'; add.textContent = '+'; add.setAttribute('aria-label', 'Add a sticker from your photos');
+        const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.multiple = true; pick.style.display = 'none';
+        add.onclick = () => pick.click();
+        pick.onchange = async () => { for (const f of Array.from(pick.files || [])) await addMySticker(f); pick.value = ''; };
+        grid.appendChild(add);
+        body.append(note, grid, pick);
+        let list = [];
+        try { list = await stkList(); } catch { note.textContent = 'Stickers could not be loaded on this device.'; return; }
+        for (const it of list) {
+          const url = URL.createObjectURL(new Blob([it.data], { type: it.mime }));
+          const im = document.createElement('img'); im.src = url; im.alt = 'Sticker';
+          let timer = null, held = false;
+          im.onpointerdown = () => { held = false; timer = setTimeout(async () => { held = true; if (confirm('Remove this sticker from My stickers?')) { await stkTx('readwrite', (st) => st.delete(it.id)); renderStickerPanel(); } }, 600); };
+          const stop = () => clearTimeout(timer);
+          im.onpointerup = stop; im.onpointerleave = stop; im.onpointercancel = stop;
+          im.oncontextmenu = (e) => e.preventDefault();
+          im.onclick = async () => {
+            if (held) return;
+            closeStickerPanel();
+            const ext = it.mime === 'image/gif' ? 'gif' : it.mime === 'image/webp' ? 'webp' : 'png';
+            await sendAttachment(new File([it.data], 'sticker.' + ext, { type: it.mime }), 'media', { sticker: true, noCaption: true });
+          };
+          grid.appendChild(im);
+        }
+      }
+
+      function renderGiphy(kind) {
+        const body = $('spBody');
+        const isStk = kind === 'stickers';
+        const label = isStk ? 'stickers' : 'GIFs';
         const key = getGiphyKey();
         const useProxy = !key && Boolean(GIF_ENDPOINT) && !gifProxyDown;
         if (!key && !useProxy) {
           const note = document.createElement('div'); note.className = 'sp-note';
-          note.innerHTML = 'GIF search uses GIPHY. Create a free key at <b>developers.giphy.com</b> (Create an App > API) and paste it here. It is saved on this phone only.';
+          note.innerHTML = 'GIF and sticker search uses GIPHY. Create a free key at <b>developers.giphy.com</b> (Create an App > API) and paste it here. It is saved on this phone only.';
           const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'sp-search'; inp.placeholder = 'GIPHY API key'; inp.autocomplete = 'off';
           const save = document.createElement('button'); save.type = 'button'; save.className = 'btn-primary'; save.style.width = '100%'; save.textContent = 'Save key';
           save.onclick = () => { const v = inp.value.trim(); if (!/^[A-Za-z0-9]{16,64}$/.test(v)) return showNotice('That does not look like a GIPHY key.'); try { localStorage.setItem(GIPHY_KEY_STORE, v); } catch {} renderStickerPanel(); };
           body.append(note, inp, save);
           return;
         }
-        const search = document.createElement('input'); search.type = 'search'; search.placeholder = 'Search GIFs'; search.autocomplete = 'off'; search.setAttribute('aria-label', 'Search GIFs'); search.enterKeyHint = 'search';
+        const search = document.createElement('input'); search.type = 'search'; search.placeholder = 'Search ' + label; search.autocomplete = 'off'; search.setAttribute('aria-label', 'Search ' + label); search.enterKeyHint = 'search';
         const sbar = document.createElement('div'); sbar.className = 'gif-searchbar';
         const sbtn = document.createElement('button'); sbtn.type = 'button'; sbtn.setAttribute('aria-label', 'Search');
         sbtn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="15.5" y1="15.5" x2="21" y2="21"></line></svg>';
         sbar.append(search, sbtn);
-        const grid = document.createElement('div'); grid.className = 'gif-grid';
+        const grid = document.createElement('div'); grid.className = 'gif-grid' + (isStk ? ' stickers' : '');
         const status = document.createElement('div'); status.className = 'sp-note';
         body.append(sbar, grid, status);
+        const addItem = (small, full, title) => {
+          const im = document.createElement('img'); im.src = small; im.loading = 'lazy'; im.alt = title || (isStk ? 'Sticker' : 'GIF');
+          let timer = null, held = false;
+          im.onpointerdown = () => { held = false; timer = setTimeout(() => { held = true; addStickerFromUrl(full); }, 600); };
+          const stop = () => clearTimeout(timer);
+          im.onpointerup = stop; im.onpointerleave = stop; im.onpointercancel = stop;
+          im.oncontextmenu = (e) => e.preventDefault();
+          im.onclick = () => { if (!held) sendGif(full, isStk); };
+          grid.appendChild(im);
+        };
+        const hint = isStk ? 'Powered by GIPHY. Press and hold to save to My stickers' : 'Powered by GIPHY. Press and hold to save to My stickers';
         const load = async (q) => {
           status.textContent = 'Loading…'; grid.innerHTML = '';
           try {
             if (useProxy) {
-              const pr = await fetch(`${GIF_ENDPOINT}?limit=24${q ? '&q=' + encodeURIComponent(q) : ''}`);
+              const pr = await fetch(`${GIF_ENDPOINT}?limit=24${isStk ? '&type=stickers' : ''}${q ? '&q=' + encodeURIComponent(q) : ''}`);
               if (!pr.ok) { gifProxyDown = true; return renderStickerPanel(); }   // shared search unavailable: offer the personal-key box
               const pj = await pr.json();
-              status.textContent = (pj.data || []).length ? 'Powered by GIPHY' : 'No GIFs found';
-              for (const d of pj.data || []) {
-                const im = document.createElement('img'); im.src = d.small; im.loading = 'lazy'; im.alt = d.title || 'GIF';
-                im.onclick = () => sendGif(d.full);
-                grid.appendChild(im);
-              }
+              if (isStk && pj.type !== 'stickers') { status.textContent = 'Sticker search needs the updated "gifs" server function (supabase functions deploy gifs --no-verify-jwt).'; return; }
+              status.textContent = (pj.data || []).length ? hint : 'Nothing found';
+              for (const d of pj.data || []) addItem(d.small, d.full, d.title);
               return;
             }
             const ep = q ? `search?q=${encodeURIComponent(q)}&` : 'trending?';
-            const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}api_key=${encodeURIComponent(key)}&limit=24&rating=pg-13`);
+            const r = await fetch(`https://api.giphy.com/v1/${isStk ? 'stickers' : 'gifs'}/${ep}api_key=${encodeURIComponent(key)}&limit=24&rating=pg-13`);
             if (r.status === 401 || r.status === 403) { try { localStorage.removeItem(GIPHY_KEY_STORE); } catch {} showNotice('GIPHY rejected the key. Enter it again.'); return renderStickerPanel(); }
             const j = await r.json();
-            status.textContent = (j.data || []).length ? 'Powered by GIPHY' : 'No GIFs found';
+            status.textContent = (j.data || []).length ? hint : 'Nothing found';
             for (const d of j.data || []) {
               const small = d.images?.fixed_width_small?.url || d.images?.fixed_width?.url;
               const full = d.images?.fixed_width?.url || d.images?.original?.url;
-              if (!small || !full) continue;
-              const im = document.createElement('img'); im.src = small; im.loading = 'lazy'; im.alt = d.title || 'GIF';
-              im.onclick = () => sendGif(full);
-              grid.appendChild(im);
+              if (small && full) addItem(small, full, d.title);
             }
-          } catch { status.textContent = 'Could not load GIFs. Check your connection.'; }
+          } catch { status.textContent = 'Could not load ' + label + '. Check your connection.'; }
         };
         search.oninput = () => { clearTimeout(gifTimer); gifTimer = setTimeout(() => load(search.value.trim()), 450); };
-        const goSearch = () => { clearTimeout(gifTimer); load(search.value.trim()); search.blur && 0; };
+        const goSearch = () => { clearTimeout(gifTimer); load(search.value.trim()); };
         sbtn.onclick = goSearch;
         search.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); goSearch(); } };
         load('');
@@ -10953,6 +11054,8 @@
       };
       $('spTabStickers').onclick = () => { spMode = 'stickers'; renderStickerPanel(); };
       $('spTabGifs').onclick = () => { spMode = 'gifs'; renderStickerPanel(); };
+      $('spTabGiphy').onclick = () => { spMode = 'stickers-giphy'; renderStickerPanel(); };
+      $('spTabMine').onclick = () => { spMode = 'mine'; renderStickerPanel(); };
       document.addEventListener('click', (e) => {
         const p = $('stickerPanel');
         if (p && !p.classList.contains('hidden') && !p.contains(e.target) && !$('stickerBtn').contains(e.target)) closeStickerPanel();
