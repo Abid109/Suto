@@ -171,3 +171,15 @@ How it works: the phone registers its Firebase token under its user id, signed w
 
 ## Real message text + Reply when the app is closed
 A push (Firebase) only says "new message" because everything is end-to-end encrypted and the server cannot read it. When a push arrives and the app is not running, Sotto now starts the app **without a screen** for about 30 seconds (`SottoHeadless`): it connects to the relays, collects the waiting message from your mailbox, decrypts it on the phone and replaces the generic alert with the real sender and text, with the **Reply** and **Mark as read** buttons. A reply typed in the notification is sent by the same hidden run, so you never have to open the app. Opening the app stops the hidden run.
+
+## Stickers and GIFs
+
+The sticker button next to the message box opens one panel with two tabs. Stickers are built in and are sent as encrypted pictures. GIFs are searched on GIPHY: create a free key at developers.giphy.com and paste it into the GIFs tab once (it stays on your phone). The GIF you pick is downloaded and sent as an encrypted attachment, so the other person never connects to GIPHY.
+
+## Shared chat theme
+
+Changing the theme, bubble colour or wallpaper in a chat (chat info > Appearance) changes it for everyone in that chat. It is sent as a small encrypted message ("changed the chat theme"), so it also reaches people who are offline.
+
+## Voice notes
+
+While recording, the stop button lets you listen back with the waveform before sending (or delete it). Voice messages show their real waveform, and tapping it jumps to that point.
