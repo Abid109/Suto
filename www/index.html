@@ -3319,7 +3319,8 @@
         const bytes = Number(n) || 0;
         if (bytes < 1024) return `${bytes} B`;
         if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
       }
       function msgPreviewLabel(m, fallback = 'Encrypted') {
         if (!m) return fallback;
@@ -5337,14 +5338,23 @@
       }
 
 
-      // ───────── Large files: end-to-end encrypted 512 KB chunks ─────────
-      // A file bigger than a few MB is cut into 512 KB pieces. Each piece is encrypted on its own (AES-256-GCM,
+      // ───────── Large files: end-to-end encrypted chunks (up to 2 GB) ─────────
+      // A file bigger than a few MB is cut into 512 KB pieces (2 MB pieces for very large files, see bigChunkFor). Each piece is encrypted on its own (AES-256-GCM,
       // fresh IV, signed, and bound to its message + position) and sent one after another, so the phone never holds
       // the whole file in memory and no single relay packet gets large. A small "manifest" message (name, size,
       // piece count) goes first so the chat shows the file straight away. The receiver stores pieces on disk
       // (IndexedDB), asks the sender again for any that went missing, and joins them once all have arrived.
-      const BIG_CHUNK = 512 * 1024;
-      const BIG_MAX = 200 * 1024 * 1024;
+      const BIG_CHUNK = 2 * 1024 * 1024;               // piece size for very large files: 2 GB ≈ 1,024 pieces
+      const BIG_MAX = 2 * 1024 * 1024 * 1024;          // 2 GB
+      const MAX_CHUNKS = 1035;                         // 1,024 pieces for 2 GB + a small safety margin
+      // Public brokers cap one MQTT packet (broker.emqx.io advertises 1 MiB). A 2 MB piece is ~2.8 MB once encoded, so
+      // files up to 400 MB keep the 512 KB piece size (~700 KB on the wire, fits every broker) and only bigger files use
+      // 2 MB pieces. Set BIG_SMALL_LIMIT to 0 to use 2 MB pieces for every large file.
+      const BIG_CHUNK_SMALL = 512 * 1024;
+      const BIG_SMALL_LIMIT = 400 * 1024 * 1024;
+      const bigChunkFor = (size) => size <= BIG_SMALL_LIMIT ? BIG_CHUNK_SMALL : BIG_CHUNK;
+      const BIG_REQ_BATCH = 100;                       // pieces re-requested / re-sent per round
+      const BIG_PACE_MS = 30;                          // pause between pieces so the broker is not flooded
       const BIG_THRESHOLD = 3 * 1024 * 1024;
       const bigStore = (() => {
         let dbp = null;
@@ -5412,11 +5422,12 @@
         return false;
       }
       async function sendChunkRange(room, msgId, keyVersion, blob, n, indexes, onStep) {
+        const cs = bigChunkFor(blob.size);
         const k = await getRoomKey(room, keyVersion);
         if (!k) throw new Error('Waiting for room encryption key.');
         for (let c = 0; c < indexes.length; c++) {
           const i = indexes[c];
-          const buf = new Uint8Array(await blob.slice(i * BIG_CHUNK, (i + 1) * BIG_CHUNK).arrayBuffer());
+          const buf = new Uint8Array(await blob.slice(i * cs, (i + 1) * cs).arrayBuffer());
           const enc = await encryptPayload(k, buf, bigAad(room.id, state.identity.userId, keyVersion, msgId, i, n), state.identity.ecdsaPrivateKey);
           const evt = { type: 'chunk:send', roomId: room.id, msgId, senderId: state.identity.userId, keyVersion, i, n, ...enc };
           while (wsBuffered() > 1.5 * 1024 * 1024) await sleep(40);
@@ -5425,10 +5436,13 @@
             publishBulk(`${MESH_PREFIX}/rooms/${room.id}/msg`, evt);
           }
           if (onStep) onStep(c + 1, indexes.length);
+          if (c < indexes.length - 1) await sleep(BIG_PACE_MS);
         }
       }
       async function sendBigFile(file, room, kind, k, up) {
-        const n = Math.ceil(file.size / BIG_CHUNK);
+        const cs = bigChunkFor(file.size);
+        const n = Math.ceil(file.size / cs);
+        if (n > MAX_CHUNKS) { showNotice('That file is too large to send.'); return; }
         if (!(await waitForRoom(4000))) { showNotice('Large files need an internet connection. Try again when connected.'); return; }
         const inp = $('msgInput');
         const caption = inp.value.trim();
@@ -5436,7 +5450,7 @@
         const mimeType = (file.type || 'application/octet-stream').toLowerCase();
         const fileName = file.name || (kind === 'video' ? 'video.mp4' : 'file');
         setPendingUpload(room.id, up, 8, 'Encrypting…');
-        const frame = encodeAttachmentFrame({ fileName, fileSize: file.size, mimeType, chunks: n, chunkSize: BIG_CHUNK, ...(caption ? { caption } : {}), ...(state.replyTo ? { replyTo: state.replyTo } : {}) }, new Uint8Array(0));
+        const frame = encodeAttachmentFrame({ fileName, fileSize: file.size, mimeType, chunks: n, chunkSize: cs, ...(caption ? { caption } : {}), ...(state.replyTo ? { replyTo: state.replyTo } : {}) }, new Uint8Array(0));
         const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
         const enc = await encryptPayload(k, frame, aad, state.identity.ecdsaPrivateKey);
         const msg = { id: msgId, roomId: room.id, senderId: state.identity.userId, kind, ...enc, keyVersion: room.keyVersion, createdAt: Date.now(), chunked: true, chunks: n };
@@ -5464,7 +5478,7 @@
       }
       // Receiver: store one piece, then join the file when every piece is here.
       async function onBigChunk(d) {
-        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > 410 || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
+        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > MAX_CHUNKS || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
         if (d.senderId === state.identity.userId) return;
         if (!state.rooms.some(r => r.id === d.roomId)) return;
         if (isBlocked(d.senderId)) return;
@@ -5512,6 +5526,7 @@
       // Receiver side of the manifest: count what is already on disk, then ask the sender for the rest.
       async function startBigRecovery(dec) {
         const id = dec.id;
+        if (!Number.isInteger(dec.chunks) || dec.chunks < 1 || dec.chunks > MAX_CHUNKS) return;
         let rec = bigRecv[id];
         if (!rec) {
           const have = await bigStore.chunkIndexes(id);
@@ -5524,7 +5539,7 @@
           if (Date.now() - rec.last < 9000) return;
           if (state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
           const missing = [];
-          for (let i = 0; i < rec.n && missing.length < 40; i++) if (!rec.got.has(i)) missing.push(i);
+          for (let i = 0; i < rec.n && missing.length < BIG_REQ_BATCH; i++) if (!rec.got.has(i)) missing.push(i);
           if (!missing.length) return;
           rec.tries++; rec.last = Date.now();
           state.mqtt.publish(`${MESH_PREFIX}/rooms/${dec.roomId}/msg`, { type: 'chunk:req', roomId: dec.roomId, msgId: id, to: dec.senderId, from: state.identity.userId, missing }, false);
@@ -5542,7 +5557,7 @@
         if (!f || !f.blob) return;
         bigServing.add(d.msgId);
         try {
-          const idx = d.missing.filter(i => Number.isInteger(i) && i >= 0 && i < raw.chunks).slice(0, 40);
+          const idx = d.missing.filter(i => Number.isInteger(i) && i >= 0 && i < raw.chunks).slice(0, BIG_REQ_BATCH);
           await sendChunkRange(room, d.msgId, raw.keyVersion, f.blob, raw.chunks, idx, null);
         } catch {} finally { bigServing.delete(d.msgId); }
       }

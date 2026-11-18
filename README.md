@@ -151,7 +151,7 @@ The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and i
 - **Edit** your own text messages for 20 minutes after sending (long-press > Edit). Edited messages show "edited".
 - **Block / unblock** from a contact's info (tap the name in a chat) or Settings > Privacy > Blocked users. Blocked people's messages, calls, typing and status are ignored; the composer is replaced by an Unblock bar.
 - **Zoom**: pinch, double-tap, mouse wheel or +/- buttons in the photo/video viewer.
-- **Large files (up to 200 MB)**: files over 3 MB are cut into 512 KB pieces, each encrypted separately (AES-256-GCM, own IV, signed, bound to message + position) and streamed. The sender sees live upload progress; the receiver sees receiving progress, missing pieces are re-requested automatically, and the file is joined and verified at the end. The sender should stay online until the receiver has it.
+- **Large files (up to 2 GB)**: files over 3 MB are cut into encrypted pieces (512 KB up to 400 MB, 2 MB above that, so a 2 GB file is about 1,024 pieces and the relay never gets a packet bigger than its limit), each encrypted separately (AES-256-GCM, own IV, signed, bound to message + position) and streamed. The sender sees live upload progress; the receiver sees receiving progress, missing pieces are re-requested automatically, and the file is joined and verified at the end. The sender should stay online until the receiver has it.
 
 ## Contact QR vs device-link QR
 - **Contact QR** (QR button / Profile > Contact QR): "My QR Code" and "Scan QR Code" tabs, for adding friends. It refuses device-link codes.
@@ -193,7 +193,7 @@ While recording, the stop button lets you listen back with the waveform before s
 
 ## Share to Sotto from other apps
 
-Sotto appears in the Android share sheet (Facebook, Instagram, the gallery, the browser...). Your most recent chats are also listed there as direct targets, so you can tap a person and the text, link, photo or video is sent to that chat straight away (encrypted like any attachment). If you pick Sotto itself, you choose the chat in a "Send to…" list. Files up to 200 MB are supported.
+Sotto appears in the Android share sheet (Facebook, Instagram, the gallery, the browser...). Your most recent chats are also listed there as direct targets, so you can tap a person and the text, link, photo or video is sent to that chat straight away (encrypted like any attachment). If you pick Sotto itself, you choose the chat in a "Send to…" list. Files shared from other apps are supported up to 200 MB (pick the file inside Sotto for up to 2 GB).
 
 ## "Not delivered"
 
