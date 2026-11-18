@@ -10605,6 +10605,10 @@
       // the chosen GIF is downloaded and sent as an encrypted attachment, so your contact never touches GIPHY.
       const GIPHY_KEY_STORE = 'sotto_giphy_key';
       const GIPHY_DEFAULT_KEY = '';
+      // Shared GIF search for everyone, no key needed on the phone: your deployed "gifs" Supabase function
+      // (supabase/functions/gifs). Empty = off. A key a person pastes themselves still takes priority.
+      const GIF_ENDPOINT = 'https://zsawszdeeazvsresjdmq.supabase.co/functions/v1/gifs';
+      let gifProxyDown = false;
       const getGiphyKey = () => { try { return localStorage.getItem(GIPHY_KEY_STORE) || GIPHY_DEFAULT_KEY; } catch { return GIPHY_DEFAULT_KEY; } };
       const STICKERS = ['😀','😂','🤣','😍','🥰','😘','😎','🤩','🥳','😭','😡','🥺','😴','🤔','🙄','😱','🤗','🤝','👍','👎','👏','🙏','💪','🔥','💯','✨','🎉','🎂','🎁','❤️','💔','💖','🌹','🌙','⭐','☀️','🌈','☕','🍕','🍔','🍟','🍦','⚽','🎮','🎵','🚗','✈️','🏠','🐶','🐱','🦁','🐼','🐢','🦋','👋','🫶','🤞','✌️','🤌','💩','👻','🤖','🎯','🏆','💎','📌'];
       function stickerFile(emoji) {
@@ -10648,7 +10652,8 @@
           return;
         }
         const key = getGiphyKey();
-        if (!key) {
+        const useProxy = !key && Boolean(GIF_ENDPOINT) && !gifProxyDown;
+        if (!key && !useProxy) {
           const note = document.createElement('div'); note.className = 'sp-note';
           note.innerHTML = 'GIF search uses GIPHY. Create a free key at <b>developers.giphy.com</b> (Create an App > API) and paste it here. It is saved on this phone only.';
           const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'sp-search'; inp.placeholder = 'GIPHY API key'; inp.autocomplete = 'off';
@@ -10664,6 +10669,18 @@
         const load = async (q) => {
           status.textContent = 'Loading…'; grid.innerHTML = '';
           try {
+            if (useProxy) {
+              const pr = await fetch(`${GIF_ENDPOINT}?limit=24${q ? '&q=' + encodeURIComponent(q) : ''}`);
+              if (!pr.ok) { gifProxyDown = true; return renderStickerPanel(); }   // shared search unavailable: offer the personal-key box
+              const pj = await pr.json();
+              status.textContent = (pj.data || []).length ? 'Powered by GIPHY' : 'No GIFs found';
+              for (const d of pj.data || []) {
+                const im = document.createElement('img'); im.src = d.small; im.loading = 'lazy'; im.alt = d.title || 'GIF';
+                im.onclick = () => sendGif(d.full);
+                grid.appendChild(im);
+              }
+              return;
+            }
             const ep = q ? `search?q=${encodeURIComponent(q)}&` : 'trending?';
             const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}api_key=${encodeURIComponent(key)}&limit=24&rating=pg-13`);
             if (r.status === 401 || r.status === 403) { try { localStorage.removeItem(GIPHY_KEY_STORE); } catch {} showNotice('GIPHY rejected the key. Enter it again.'); return renderStickerPanel(); }
@@ -10677,7 +10694,7 @@
               im.onclick = () => sendGif(full);
               grid.appendChild(im);
             }
-          } catch { status.textContent = 'Could not reach GIPHY. Check your connection.'; }
+          } catch { status.textContent = 'Could not load GIFs. Check your connection.'; }
         };
         search.oninput = () => { clearTimeout(gifTimer); gifTimer = setTimeout(() => load(search.value.trim()), 450); };
         load('');
