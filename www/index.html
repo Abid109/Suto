@@ -2147,14 +2147,38 @@
         } catch { return { urls: '', username: '', credential: '' }; }
       }
       function saveTurnConfig(cfg) { safeStorage.set(TURN_KEY, JSON.stringify(cfg)); }
-      // STUN always; TURN (relay) added when the user has entered one.
+      // Built-in call relay: the app asks the Sotto Supabase "turn" function for relay credentials, so calls work
+      // across mobile data / strict networks without any setup. A relay entered by hand in Settings still wins.
+      const TURN_ENDPOINT = 'https://zsawszdeeazvsresjdmq.supabase.co/functions/v1/turn';
+      const TURN_CACHE_KEY = 'sotto_turn_cache_v1';
+      let builtinTurn = (() => {
+        try { const o = JSON.parse(safeStorage.get(TURN_CACHE_KEY) || 'null'); return o && Array.isArray(o.servers) ? o : null; } catch { return null; }
+      })();
+      async function refreshBuiltinTurn(force) {
+        if (!TURN_ENDPOINT) return;
+        if (!force && builtinTurn && Date.now() - builtinTurn.at < 30 * 60 * 1000) return;
+        try {
+          const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
+          const r = await fetch(TURN_ENDPOINT, { signal: ctl.signal }); clearTimeout(t);
+          if (!r.ok) return;
+          const j = await r.json();
+          const servers = (Array.isArray(j.iceServers) ? j.iceServers : []).filter(x => x && x.urls && /^(stun|turns?):/i.test([].concat(x.urls)[0] || '')).slice(0, 8);
+          if (!servers.length) return;
+          builtinTurn = { at: Date.now(), servers };
+          safeStorage.set(TURN_CACHE_KEY, JSON.stringify(builtinTurn));
+        } catch {}
+      }
+      // STUN always; then TURN (relay): the one typed in Settings if there is one, otherwise the built-in one.
       function getIceConfig() {
         const t = loadTurnConfig();
         const urls = t.urls.split(/[\s,]+/).filter(Boolean);
         const servers = [...STUN_SERVERS];
         if (urls.length) servers.push({ urls, username: t.username, credential: t.credential });
+        else if (builtinTurn) servers.push(...builtinTurn.servers);
         return { iceServers: servers, iceCandidatePoolSize: 2 };
       }
+      setTimeout(() => refreshBuiltinTurn(), 2500);
+      const hasRelay = () => Boolean(loadTurnConfig().urls) || Boolean(builtinTurn && builtinTurn.servers.length);
 
       const ACCENT_OPTIONS = [
         { id: 'slate', label: 'Slate', hex: '#0F172A' },
@@ -6510,6 +6534,7 @@
         setTimeout(pushRegisterIfNeeded, 3000);
         setTimeout(() => autoUpdateCheck(true), 6000);
         try { natCall('setOutbox', String(state.outbox.length)); } catch {}
+        setTimeout(refreshBuiltinTurn, 1500);
         setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 3500);
       }
       // Native pokes sottoNotifDrain itself when an action arrives; this is only a slow safety net, and
@@ -6649,6 +6674,7 @@
         try { expireStalePresence(); } catch {}
         try { purgeExpired(); } catch {}
         pushRegisterIfNeeded();
+        refreshBuiltinTurn();
         setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 800);
       }
       window.addEventListener('focus', onAppResumed);
@@ -6866,7 +6892,7 @@
         if (!el) return;
         if (!state.activeCall) { el.textContent = ''; return; }
         const pcs = [...state.peerConns.values()];
-        const hasTurn = Boolean(loadTurnConfig().urls);
+        const hasTurn = hasRelay();
         let text = 'Waiting for others to join…', bad = false;
         if (pcs.length) {
           const sts = pcs.map(p => p.connectionState);
@@ -6909,6 +6935,7 @@
           clearTimeout(old._retryT);
           try { old.close(); } catch {}
         }
+        refreshBuiltinTurn();   // keep the relay details fresh (used by the next call at the latest)
         const pc = new RTCPeerConnection(getIceConfig());
         pc._making = false;
         pc._restarts = 0;
@@ -7924,7 +7951,7 @@
         g.innerHTML = '<div class="setting-label">Call relay (TURN) for voice & video calls</div>';
         const hint = document.createElement('div');
         hint.style.cssText = 'font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:8px';
-        hint.textContent = 'If calls connect but nobody can hear or see each other, the phones cannot reach each other directly. A TURN relay fixes that. Create a free account at metered.ca (20 GB/month free), copy a TURN URL, username and password from its dashboard, and enter them here on both phones. Leave empty to use direct connections only.';
+        hint.textContent = 'If calls connect but nobody can hear or see each other, the phones cannot reach each other directly. Sotto already uses a built-in relay, so you normally do not need this. To use your own instead (for example a free account at metered.ca), enter its TURN URL, username and password here on both phones. Leave empty to keep the built-in relay.';
         g.appendChild(hint);
         const cur = loadTurnConfig();
         const mk = (ph, val, type = 'text') => {
