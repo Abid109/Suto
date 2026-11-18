@@ -4901,6 +4901,8 @@
           applyIncomingPresence(d);
         } else if (d.type === 'contact:profile_update' && d.user) {
           updateKnownContactProfile(d.user);
+        } else if (d.type === 'room:member_removed') {
+          await applyMemberRemoval(d);
         } else if (d.type === 'room:updated' && d.room) {
           await upsertRoom(d.room);
         } else if (d.type === 'room:key_request') {
@@ -7590,7 +7592,7 @@
         if (!room) return;
         const other = room.type === 'dm' ? getOtherMember(room) : null;
         const title = roomName(room);
-        let activeTab = initialTab;
+        let activeTab = (room.type === 'group' && initialTab === 'theme') ? 'members' : initialTab;
 
         openModal(title, room.type === 'dm' && other ? `@${other.handle}${other.status ? ' · ' + other.status : ''}` : `${(room.memberIds || []).length} members · E2EE v${room.keyVersion}`, (body) => {
           // Contact or Group summary card
@@ -7698,13 +7700,15 @@
           }
 
           const tabs = document.createElement('div');
-          tabs.className = 'modal-tabs two-tabs';
+          tabs.className = room.type === 'group' ? 'modal-tabs' : 'modal-tabs two-tabs';
           const panel = document.createElement('div');
           panel.style.cssText = 'display:flex;flex-direction:column;gap:16px';
 
           const renderTab = () => {
             tabs.innerHTML = '';
-            for (const t of [{ id: 'theme', label: 'Chat Theme' }, { id: 'security', label: 'Encryption & Keys' }]) {
+            const tabList = [{ id: 'theme', label: 'Chat Theme' }, { id: 'security', label: 'Encryption & Keys' }];
+            if (room.type === 'group') tabList.unshift({ id: 'members', label: 'Members' });
+            for (const t of tabList) {
               const btn = document.createElement('button');
               btn.type = 'button';
               btn.className = 'modal-tab' + (activeTab === t.id ? ' active' : '');
@@ -7714,7 +7718,101 @@
             }
             panel.innerHTML = '';
 
-            if (activeTab === 'theme') {
+            if (activeTab === 'members' && room.type === 'group') {
+              const cur = () => state.rooms.find(r => r.id === room.id) || room;
+              const g = cur();
+              const me = state.identity.userId;
+              const admin = isGroupAdmin(g);
+              const head = document.createElement('div');
+              head.style.cssText = 'font-size:12px;font-weight:600;color:var(--muted)';
+              head.textContent = `${(g.memberIds || []).length} members` + (admin ? ' · you are the admin' : '');
+              panel.appendChild(head);
+              const list = document.createElement('div');
+              list.className = 'dir-list';
+              const people = (g.memberIds || []).map(id => (g.members || []).find(m => m.id === id) || state.meshUsers.get(id) || { id, displayName: 'Unknown member', handle: id.slice(4, 12), fingerprint: '' });
+              people.sort((a, b) => (a.id === g.createdBy ? -1 : b.id === g.createdBy ? 1 : a.id === me ? -1 : b.id === me ? 1 : String(a.displayName).localeCompare(String(b.displayName))));
+              for (const m of people) {
+                const row = document.createElement('div');
+                row.className = 'dir-item';
+                row.style.cursor = 'default';
+                const av = document.createElement('span');
+                av.className = 'avatar avatar-sm';
+                renderAvatarInto(av, m);
+                const info = document.createElement('div');
+                info.style.cssText = 'flex:1;min-width:0';
+                const badge = m.id === g.createdBy ? ' <span class="mono" style="font-size:10px;color:var(--brand);font-weight:600">ADMIN</span>' : '';
+                info.innerHTML = `<div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.displayName || 'Member')}${m.id === me ? ' (You)' : ''}${badge}</div><div class="mono" style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">@${escapeHtml(m.handle || '')}</div>`;
+                row.append(av, info);
+                if (admin && m.id !== me) {
+                  const rm = document.createElement('button');
+                  rm.type = 'button';
+                  rm.className = 'btn-outline';
+                  rm.style.cssText = 'height:32px;padding:0 10px;flex:none;font-size:12px;color:var(--danger, #DC2626)';
+                  rm.textContent = 'Remove';
+                  rm.onclick = async () => {
+                    if (!window.confirm(`Remove ${m.displayName || 'this person'} from the group? They will not be able to read new messages.`)) return;
+                    rm.disabled = true; rm.textContent = 'Removing…';
+                    try { await removeGroupMember(cur(), m); showNotice(`${m.displayName || 'Member'} removed`); renderTab(); updateThreadHeader(cur()); }
+                    catch (err) { rm.disabled = false; rm.textContent = 'Remove'; showNotice(err.message || 'Could not remove member.'); }
+                  };
+                  row.appendChild(rm);
+                }
+                list.appendChild(row);
+              }
+              panel.appendChild(list);
+
+              const addHead = document.createElement('div');
+              addHead.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px';
+              addHead.innerHTML = '<span style="font-size:12px;font-weight:600;color:var(--muted)">Add people</span>';
+              const addQrBtn = document.createElement('button');
+              addQrBtn.type = 'button'; addQrBtn.className = 'btn-link'; addQrBtn.textContent = 'Scan / Share QR';
+              addQrBtn.onclick = () => openQrModal('scan');
+              addHead.appendChild(addQrBtn);
+              panel.appendChild(addHead);
+              const cands = getKnownDirectoryUsers().filter(u => !(g.memberIds || []).includes(u.id) && !(g.banned || []).includes(u.id));
+              if (cands.length) {
+                const addList = document.createElement('div');
+                addList.className = 'dir-list';
+                for (const u of cands) {
+                  const row = document.createElement('button');
+                  row.type = 'button';
+                  row.className = 'dir-item';
+                  const av = document.createElement('span');
+                  av.className = 'avatar avatar-sm';
+                  renderAvatarInto(av, u);
+                  const info = document.createElement('div');
+                  info.style.cssText = 'flex:1;min-width:0';
+                  info.innerHTML = `<div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(u.displayName)}</div><div class="mono" style="font-size:11px;color:var(--muted)">@${escapeHtml(u.handle)}</div>`;
+                  const lbl = document.createElement('span');
+                  lbl.className = 'mono'; lbl.style.cssText = 'font-size:11px;flex-shrink:0;color:var(--brand)'; lbl.textContent = 'Add';
+                  row.append(av, info, lbl);
+                  row.onclick = async () => {
+                    row.disabled = true; lbl.textContent = 'Adding…';
+                    try { await addMemberToGroupRoom(cur(), u); showNotice(`${u.displayName} added to group`); renderTab(); updateThreadHeader(cur()); }
+                    catch (err) { row.disabled = false; lbl.textContent = 'Add'; showNotice(err.message || 'Could not add member.'); }
+                  };
+                  addList.appendChild(row);
+                }
+                panel.appendChild(addList);
+              } else {
+                const hint = document.createElement('div');
+                hint.style.cssText = 'font-size:12px;color:var(--muted);line-height:1.5';
+                hint.textContent = 'Everyone you have added is already here. To add someone new, scan their QR code or paste their contact code first, then come back.';
+                panel.appendChild(hint);
+              }
+
+              const leave = document.createElement('button');
+              leave.type = 'button';
+              leave.className = 'btn-outline';
+              leave.style.cssText = 'height:42px;width:100%;color:var(--danger, #DC2626);margin-top:6px';
+              leave.textContent = 'Leave group';
+              leave.onclick = async () => {
+                if (!window.confirm('Leave this group? It will be removed from this phone.')) return;
+                closeModal();
+                await leaveGroup(cur());
+              };
+              panel.appendChild(leave);
+            } else if (activeTab === 'theme') {
               const prefs = getRoomPrefs(room.id);
               const currentTheme = prefs.theme || state.settings.defaultChatTheme || 'default';
               const currentBg = prefs.customBg !== undefined ? prefs.customBg : (currentTheme === 'custom' ? state.settings.defaultCustomBg : '');
@@ -9780,6 +9878,102 @@
         return updatedRoom;
       }
 
+      // ───────── group admin: remove a member, leave, who is in the group ─────────
+      // The person who created the group is its admin. Removing someone changes the group key (so they cannot read
+      // anything sent afterwards), blocks their old invite code and tells their phone, with a signed notice, to drop the group.
+      const isGroupAdmin = (room) => Boolean(room && room.type === 'group' && room.createdBy === state.identity?.userId);
+      async function signGroupNotice(text) {
+        const sk = await crypto.subtle.importKey('jwk', state.identity.ecdsaPrivateKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+        return b2b64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, new TextEncoder().encode(text))));
+      }
+      async function verifyGroupNotice(pub, text, sig) {
+        try {
+          const vk = await crypto.subtle.importKey('jwk', pub, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+          return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, vk, b642b(sig), new TextEncoder().encode(text));
+        } catch { return false; }
+      }
+      const removalText = (roomId, userId, by, ts) => `rm|${roomId}|${userId}|${by}|${ts}`;
+      async function sendRemovalNotice(room, targetIds, userId) {
+        if (!(state.mqtt && state.mqtt.ws?.readyState === WebSocket.OPEN)) return;
+        const ts = Date.now(), by = state.identity.userId;
+        const sig = await signGroupNotice(removalText(room.id, userId, by, ts));
+        const pkt = { type: 'room:member_removed', roomId: room.id, userId, by, ts, sig };
+        for (const uid of targetIds) {
+          if (uid === by) continue;
+          // kept on the relay as a mailbox item so a phone that is offline right now still gets it
+          state.mqtt.publish(mailboxTopic(uid, `rm_${room.id}_${userId}`), pkt, true);
+          state.mqtt.publish(`${MESH_PREFIX}/inbox/${uid}`, pkt, false);
+        }
+      }
+      async function removeGroupMember(room, user) {
+        if (!isGroupAdmin(room)) throw new Error('Only the group admin can remove people.');
+        if (!user || user.id === state.identity.userId) return room;
+        const ver = (Number(room.keyVersion) || 1) + 1;
+        const rk = await generateRoomKey();
+        const members = (room.members || []).filter(m => m.id !== user.id);
+        const wrappedKeys = {};
+        for (const [v, map] of Object.entries(room.wrappedKeys || {})) { wrappedKeys[v] = { ...map }; delete wrappedKeys[v][user.id]; }
+        wrappedKeys[String(ver)] = {};
+        for (const m of members) wrappedKeys[String(ver)][m.id] = await wrapRoomKey(rk, state.identity, m.ecdhPublicKey);
+        state.roomKeys.set(`${room.id}:${ver}`, rk);
+        const updated = hydrateMeshRoom({
+          ...room,
+          memberIds: (room.memberIds || []).filter(id => id !== user.id),
+          members,
+          keyVersion: ver,
+          wrappedKeys,
+          banned: [...new Set([...(room.banned || []), user.id])],
+          inviteCode: crypto.randomUUID().slice(0, 8).toUpperCase(),
+          updatedAt: Date.now()
+        });
+        await upsertRoom(updated);
+        if (state.mqtt && state.mqtt.ws?.readyState === WebSocket.OPEN) {
+          state.mqtt.publish(`${MESH_PREFIX}/rooms/${updated.id}/meta`, updated, true);
+          state.mqtt.publish(`${MESH_PREFIX}/invites/${updated.inviteCode}`, updated, true);
+          for (const mid of updated.memberIds) if (mid !== state.identity.userId) state.mqtt.publish(`${MESH_PREFIX}/inbox/${mid}`, { type: 'room:updated', room: updated }, false);
+          await sendRemovalNotice(room, [user.id], user.id);
+        } else {
+          try { localBus?.postMessage({ type: 'room:updated', room: updated }); } catch {}
+        }
+        return updated;
+      }
+      async function leaveGroup(room) {
+        if (!room || room.type !== 'group') return;
+        try { await sendRemovalNotice(room, (room.memberIds || []), state.identity.userId); } catch {}
+        deleteConversation(room.id);
+      }
+      // A signed notice arrived: someone was removed from, or left, a group we are in.
+      async function applyMemberRemoval(d) {
+        const room = state.rooms.find(r => r.id === d.roomId);
+        if (!room || !d.userId || !d.by || !d.sig) return;
+        if (!(Number(d.ts) > 0) || Math.abs(Date.now() - d.ts) > 30 * 24 * 3600 * 1000) return;
+        const mayRemove = d.by === room.createdBy || d.by === d.userId;   // the admin, or the person leaving
+        const signer = (room.members || []).find(m => m.id === d.by);
+        if (!mayRemove || !signer?.ecdsaPublicKey) return;
+        if (!(await verifyGroupNotice(signer.ecdsaPublicKey, removalText(d.roomId, d.userId, d.by, d.ts), d.sig))) return;
+        const me = state.identity.userId;
+        if (d.userId === me) {
+          const name = roomName(room);
+          deleteConversation(room.id);
+          showNotice(`You were removed from ${name}`);
+          return;
+        }
+        if (!(room.memberIds || []).includes(d.userId)) return;
+        const memberIds = room.memberIds.filter(id => id !== d.userId);
+        const wrappedKeys = {};
+        for (const [v, map] of Object.entries(room.wrappedKeys || {})) { wrappedKeys[v] = { ...map }; delete wrappedKeys[v][d.userId]; }
+        const updated = hydrateMeshRoom({
+          ...room, memberIds, members: (room.members || []).filter(m => m.id !== d.userId), wrappedKeys,
+          createdBy: d.userId === room.createdBy ? (memberIds[0] || me) : room.createdBy,   // an admin who leaves hands the group over
+          updatedAt: Math.max(room.updatedAt || 0, Date.now())
+        });
+        await upsertRoom(updated);
+        if (state.activeRoomId === room.id) {
+          const left = (room.members || []).find(m => m.id === d.userId);
+          showNotice(`${left ? left.displayName : 'A member'} ${d.by === d.userId ? 'left' : 'was removed from'} the group`);
+        }
+      }
+
       async function createMeshOrLocalRoom(type, name, memberUsers) {
         const rk = await generateRoomKey();
         const mePub = publicProfileOf(state.identity);
@@ -10074,6 +10268,7 @@
           });
         }
         if (!found) throw new Error('Invite code not found.');
+        if ((found.banned || []).includes(state.identity.userId)) throw new Error('You were removed from this group.');
         if (!found.memberIds.includes(state.identity.userId)) found.memberIds.push(state.identity.userId);
         const updated = hydrateMeshRoom(found);
         await upsertRoom(updated);
@@ -10175,6 +10370,11 @@
               return;
             }
             if (topic.includes('/inbox/') && topic.includes('/q/')) {
+              if (obj && obj.type === 'room:member_removed') {
+                await handleRelayEvent(obj);
+                try { client.publish(topic, '', true); } catch {}
+                return;
+              }
               if (obj && obj.type === 'message:new' && obj.message) {
                 await handleRelayEvent(obj);
                 if (state.seenMsgIds.has(obj.message.id)) clearMailboxEntry(state.identity.userId, obj.message.id);
