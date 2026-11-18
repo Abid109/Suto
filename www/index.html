@@ -2888,11 +2888,12 @@
               messages: parsed.messages || {},
               reactions: parsed.reactions || {},
               deletedIds: parsed.deletedIds || {},
-              deletedRooms: parsed.deletedRooms || {}
+              deletedRooms: parsed.deletedRooms || {},
+              removedContacts: parsed.removedContacts || {}
             };
           }
         } catch {}
-        return { users: {}, contacts: {}, rooms: {}, messages: {}, reactions: {}, deletedIds: {}, deletedRooms: {} };
+        return { users: {}, contacts: {}, rooms: {}, messages: {}, reactions: {}, deletedIds: {}, deletedRooms: {}, removedContacts: {} };
       }
       function writeLocalStore(store) {
         if (safeStorage.set(LOCAL_STORE_KEY, JSON.stringify(store))) return;
@@ -2903,7 +2904,8 @@
           messages: {},
           reactions: store.reactions || {},
           deletedIds: store.deletedIds || {},
-          deletedRooms: store.deletedRooms || {}
+          deletedRooms: store.deletedRooms || {},
+          removedContacts: store.removedContacts || {}
         };
         for (const [rid, arr] of Object.entries(store.messages || {})) {
           trimmed.messages[rid] = Array.isArray(arr) ? arr.slice(-30) : [];
@@ -3841,6 +3843,19 @@
         }
 
         const store = loadLocalStore();
+        // Deleting a direct chat also removes that person from this phone's contacts: they only come back
+        // by adding them again (QR code, contact code or link).
+        const goneRoom = state.rooms.find(r => r.id === roomId) || store.rooms[roomId];
+        if (goneRoom && goneRoom.type === 'dm') {
+          const otherId = (goneRoom.memberIds || []).find(id => id !== state.identity?.userId);
+          if (otherId) {
+            if (!store.removedContacts) store.removedContacts = {};
+            delete store.contacts[otherId];
+            store.removedContacts[otherId] = Date.now();
+            const stillShared = state.rooms.some(r => r.id !== roomId && (r.memberIds || []).includes(otherId));
+            if (!stillShared) { delete store.users[otherId]; state.meshUsers.delete(otherId); }
+          }
+        }
         delete store.rooms[roomId];
         delete store.messages[roomId];
         delete store.reactions[roomId];
@@ -9672,6 +9687,7 @@
         const s = loadLocalStore();
         s.contacts[obj.id] = obj;
         s.users[obj.id] = obj;
+        if (s.removedContacts) delete s.removedContacts[obj.id];
         saveLocalStore(s);
         state.meshUsers.set(obj.id, obj);
         for (const rm of state.rooms) {
@@ -10701,7 +10717,7 @@
             if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) { store.rooms[id] = r; changed = true; }
           }
           for (const [id, u] of Object.entries(snap.users || {})) if (u && !store.users[id]) { store.users[id] = u; changed = true; }
-          for (const [id, u] of Object.entries(snap.contacts || {})) if (u && !store.contacts[id]) { store.contacts[id] = u; changed = true; }
+          for (const [id, u] of Object.entries(snap.contacts || {})) if (u && !store.contacts[id] && !(store.removedContacts || {})[id]) { store.contacts[id] = u; changed = true; }
           for (const [rid, arr] of Object.entries(snap.messages || {})) {
             if (!store.rooms[rid]) continue;
             const have = new Set((store.messages[rid] || []).map((m) => m.id));
