@@ -4489,6 +4489,8 @@
         flushOutbox();
       }
       Ticker.start(() => pollReceipts(false), 4000);
+      Ticker.start(() => flushOutbox(), 8000);
+      window.sottoOutboxFlush = () => { try { if (state.identity && state.transport !== 'mqtt') reconnectRelay(state.identity); flushOutbox(); setTimeout(flushOutbox, 2500); } catch {} };
 
       // Peers that have sent us a receipt, typing event or ack run a version that understands
       // them. Only for those can a missing receipt mean "not delivered" (an old app never replies).
@@ -4680,7 +4682,11 @@
       const OUTBOX_KEY = 'sotto_outbox_v1';
       const mailboxTopic = (uid, msgId) => `${MESH_PREFIX}/inbox/${uid}/q/${msgId}`;
       function loadOutbox() { try { const a = JSON.parse(safeStorage.get(OUTBOX_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
-      function saveOutbox() { try { safeStorage.set(OUTBOX_KEY, JSON.stringify(state.outbox.slice(-200))); } catch {} }
+      function saveOutbox() {
+        try { safeStorage.set(OUTBOX_KEY, JSON.stringify(state.outbox.slice(-200))); } catch {}
+        // Tell Android how many messages are waiting: it then sends them as soon as there is internet, even if the app is closed.
+        try { natCall('setOutbox', String(state.outbox.length)); } catch {}
+      }
       state.outbox = loadOutbox();
       state.stashed = new Set();
       function stashForOffline(m) {
@@ -6461,6 +6467,7 @@
         if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
         window.sottoNotifDrain();
         setTimeout(pushRegisterIfNeeded, 3000);
+        try { natCall('setOutbox', String(state.outbox.length)); } catch {}
         setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 3500);
       }
       // Native pokes sottoNotifDrain itself when an action arrives; this is only a slow safety net, and
@@ -9995,6 +10002,8 @@
           const connectedUrl = client.activeUrls.map(u => new URL(u).hostname).join(', ');
 
           state.transport = 'mqtt';
+          setTimeout(flushOutbox, 1200);   // anything that was waiting for a connection goes out now
+          setTimeout(flushOutbox, 5000);
           state.activeRelayUrl = connectedUrl;
           state.mqtt = client;
           state.wsReconnectAttempt = 0;

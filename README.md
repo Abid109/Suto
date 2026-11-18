@@ -198,3 +198,7 @@ Sotto appears in the Android share sheet (Facebook, Instagram, the gallery, the 
 ## "Not delivered"
 
 A message is only marked "Not delivered" when the other person is online right now and still got nothing after 20 seconds. If they are offline it stays "Sent" and arrives when they are back online. Very large attachments are not kept on the relay, so they are sent again automatically as soon as the other person comes online.
+
+## Sending when the app is closed
+
+If a message cannot be sent (no internet, relay down), it waits in the outbox and the app tells Android how many are waiting. Android then runs a small background job as soon as the phone has internet, even if Sotto is swiped away; the job starts the app without a screen for a short time, connects, sends the waiting messages and checks again until the outbox is empty. It does not run when "Force stop" was used in Android settings (Android blocks all apps from running after that until you open them again).

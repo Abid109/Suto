@@ -40,6 +40,10 @@ if (!xml.includes('.SottoFcmService')) {
         </service>
     </application>`);
 }
+if (!xml.includes('.SottoOutboxJob')) {
+  xml = xml.replace('</application>', `        <service android:name=".SottoOutboxJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+    </application>`);
+}
 if (!xml.includes('.SottoService')) {
   xml = xml.replace('</application>', `        <service android:name=".SottoService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the end-to-end encrypted messenger connected so incoming messages and calls can notify the user" />
