@@ -1079,6 +1079,25 @@
       display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     .voice-track { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+    .voice-wave { display: flex; align-items: center; gap: 2px; height: 30px; cursor: pointer; touch-action: none; }
+    .voice-wave i { flex: 1 1 0; min-width: 2px; max-width: 4px; border-radius: 2px; background: currentColor; opacity: .32; transition: opacity .12s; }
+    .voice-wave i.on { opacity: 1; }
+    #recPreview { flex: 1; min-width: 0; }
+    #recPreview .voice-player { min-width: 0; }
+    .msg-bubble.sticker-bubble { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
+    .sticker-bubble .msg-media-img { max-width: 150px; max-height: 150px; }
+    .sticker-panel { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 8px); max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-md); z-index: 30; display: flex; flex-direction: column; overflow: hidden; }
+    .sp-tabs { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+    .sp-tab { flex: 1; height: 34px; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; }
+    .sp-tab.active { background: var(--surface-alt); color: var(--text); }
+    .sp-body { height: 260px; overflow-y: auto; padding: 8px; }
+    .sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
+    .sp-sticker { font-size: 34px; line-height: 1; height: 56px; border-radius: 12px; background: transparent; }
+    .sp-sticker:hover, .sp-sticker:active { background: var(--surface-alt); }
+    .gif-grid { columns: 3; column-gap: 6px; }
+    .gif-grid img { width: 100%; display: block; margin-bottom: 6px; border-radius: 8px; cursor: pointer; background: var(--surface-alt); }
+    .sp-search { width: 100%; margin-bottom: 8px; }
+    .sp-note { font-size: 12px; color: var(--muted); line-height: 1.5; padding: 4px 2px; }
     .voice-bar { height: 5px; border-radius: 3px; background: rgba(127, 127, 127, 0.28); overflow: hidden; cursor: pointer; }
     .voice-fill { height: 100%; background: currentColor; width: 0%; }
     .voice-meta { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.85; }
@@ -1909,6 +1928,13 @@
         <div id="messagesList" class="messages" data-chat-theme="default"></div>
 
         <footer class="composer">
+          <div id="stickerPanel" class="sticker-panel hidden">
+            <div class="sp-tabs">
+              <button type="button" class="sp-tab active" id="spTabStickers">Stickers</button>
+              <button type="button" class="sp-tab" id="spTabGifs">GIFs</button>
+            </div>
+            <div class="sp-body" id="spBody"></div>
+          </div>
           <div id="attachMenu" class="attach-menu hidden">
             <button id="attachMediaBtn" class="attach-item" type="button">
               <span class="attach-item-ic">
@@ -1945,6 +1971,9 @@
             <button id="attachBtn" class="composer-btn ghost" type="button" aria-label="Share photo, video, or file" title="Attach photo, video, or file">
               <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
             </button>
+            <button id="stickerBtn" class="composer-btn ghost" type="button" aria-label="Stickers and GIFs" title="Stickers and GIFs">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M21 12.5V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h6.5L21 12.5z"></path><path d="M21 12.5h-4.5a2 2 0 0 0-2 2V21"></path><circle cx="9" cy="10" r="1"></circle><circle cx="15" cy="10" r="1"></circle><path d="M8.5 14.5a4 4 0 0 0 4 1.5"></path></svg>
+            </button>
             <button id="recStartBtn" class="composer-btn ghost" type="button" aria-label="Record voice note" title="Record voice note">
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
             </button>
@@ -1961,6 +1990,10 @@
               <span id="recTimer" class="mono" style="font-size:12px;font-weight:600">0:00</span>
               <div id="recWave" class="rec-bars"></div>
             </div>
+            <div id="recPreview" class="hidden"></div>
+            <button id="recPreviewBtn" class="composer-btn ghost" type="button" aria-label="Stop and preview voice note" title="Stop and preview">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+            </button>
             <button id="recSendBtn" class="composer-btn send" type="button" aria-label="Send voice note" title="Send voice note">
               <svg class="ic" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
@@ -3140,6 +3173,7 @@
 
       function goToHomeView(opts = {}) {
         $('attachMenu')?.classList.add('hidden');
+        $('stickerPanel')?.classList.add('hidden');
         closeMediaLightbox({ skipHistory: true });
         closeMsgActionMenu({ skipHistory: true });
         closeModal({ skipHistory: true });
@@ -3241,6 +3275,8 @@
         if (!m) return fallback;
         if (m.deleted) return 'Message deleted';
         if (m.kind === 'voice') return 'Voice note';
+        if (m.kind === 'image' && m.sticker) return 'Sticker';
+        if (m.kind === 'image' && m.gif) return 'GIF';
         if (m.kind === 'image') return m.caption ? `Photo: ${m.caption}` : 'Photo';
         if (m.kind === 'video') return m.caption ? `Video: ${m.caption}` : 'Video';
         if (m.kind === 'file') return `File: ${m.fileName || 'Attachment'}`;
@@ -3491,20 +3527,29 @@
               return { ...msg, bigPending: true, chunks: meta.chunks, chunkGot: got, mimeType, fileName, fileSize, caption, replyTo, verified };
             }
             const mediaUrl = URL.createObjectURL(new Blob([fileBytes], { type: mimeType }));
-            return { ...msg, mediaUrl, mimeType, fileName, fileSize, caption, replyTo, verified };
+            return { ...msg, mediaUrl, mimeType, fileName, fileSize, caption, replyTo, verified, sticker: !!meta.sticker, gif: !!meta.gif };
           }
           let text = new TextDecoder().decode(bytes);
           let replyTo = msg.replyTo || null;
           let link = null;
+          let themeChange = null;
           try {
             const j = JSON.parse(text);
             if (typeof j.text === 'string') text = j.text;
             if (j.replyTo && typeof j.replyTo === 'object') replyTo = j.replyTo;
+            if (j.sys === 'theme' && j.theme && typeof j.theme === 'object') {
+              const t = j.theme, okId = t.id === 'custom' || CHAT_THEMES.some(x => x.id === t.id);
+              if (okId) themeChange = {
+                id: t.id,
+                tint: typeof t.tint === 'string' ? t.tint.slice(0, 24) : 'default',
+                bg: t.id === 'custom' && typeof t.bg === 'string' && /^data:image\//.test(t.bg) && t.bg.length <= 220000 ? t.bg : ''
+              };
+            }
             if (j.link && typeof j.link === 'object' && /^https?:\/\//i.test(String(j.link.url || ''))) {
               link = { url: String(j.link.url).slice(0, 2000), site: String(j.link.site || '').slice(0, 60), title: String(j.link.title || '').slice(0, 140), desc: String(j.link.desc || '').slice(0, 220) };
             }
           } catch {}
-          return { ...msg, text, replyTo, link, verified };
+          return { ...msg, text, replyTo, link, verified, ...(themeChange ? { themeChange } : {}) };
         } catch {
           return { ...msg, decryptError: 'Unable to decrypt message.' };
         }
@@ -4051,6 +4096,7 @@
         const dec = await decryptMsg(m, room);
         state.messagesByRoom[m.roomId] = [...(state.messagesByRoom[m.roomId] || []), dec];
         if (dec.bigPending && m.senderId !== state.identity.userId) startBigRecovery(dec);
+        if (dec.themeChange && m.senderId !== state.identity.userId) applyRemoteTheme(room, dec.themeChange, m.createdAt || Date.now());
         room.updatedAt = Math.max(room.updatedAt || 0, m.createdAt || Date.now());
         renderRoomsSoon();
         if (state.activeRoomId === m.roomId) renderMessagesSoon();
@@ -4060,6 +4106,34 @@
           // Delivered to this phone (1), or already on screen so also seen (2).
           sendReceipts(m.roomId, [m], viewingRoom(m.roomId) ? 2 : 1);
         }
+      }
+
+      // Chat theme is shared: when one person changes it, everyone in the chat gets the same look.
+      function applyRemoteTheme(room, t, at) {
+        if (at <= (getRoomPrefs(room.id).themeAt || 0)) return;
+        setRoomPrefs(room.id, { theme: t.id, bubbleTint: t.tint || 'default', customBg: t.bg || '', themeAt: at });
+        if (state.activeRoomId === room.id) updateThreadHeader(room);
+      }
+      let themeShareTimer = null;
+      function shareRoomTheme(room) {
+        if (!room || localOnly(room.id) || isNotesRoom(room)) return;
+        clearTimeout(themeShareTimer);
+        themeShareTimer = setTimeout(async () => {
+          try {
+            const p = getRoomPrefs(room.id);
+            const k = await getRoomKey(room, room.keyVersion);
+            if (!k) return;
+            const id = p.theme || state.settings.defaultChatTheme || 'default';
+            const bg = id === 'custom' ? (p.customBg || state.settings.defaultCustomBg || '') : '';
+            const theme = { id, tint: p.bubbleTint || 'default', ...(bg && bg.length <= 220000 ? { bg } : {}) };
+            const text = `🎨 ${state.identity.displayName || state.identity.handle} changed the chat theme`;
+            const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
+            const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify({ text, sys: 'theme', theme })), aad, state.identity.ecdsaPrivateKey);
+            const msg = { id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), roomId: room.id, senderId: state.identity.userId, kind: 'text', ...enc, keyVersion: room.keyVersion, createdAt: Date.now() };
+            setRoomPrefs(room.id, { themeAt: msg.createdAt });
+            publishMessage(msg);
+          } catch {}
+        }, 1500);
       }
 
       async function upsertRoom(room) {
@@ -5960,6 +6034,7 @@
             } else if (m.kind === 'voice' && m.audioUrl) {
               bubble.appendChild(buildVoicePlayer(m.audioUrl, m.durationMs));
             } else if (m.kind === 'image' && m.mediaUrl) {
+              if (m.sticker) bubble.classList.add('sticker-bubble');
               const mw = document.createElement('div');
               mw.className = 'msg-media-wrap';
               const img = document.createElement('img');
@@ -6081,6 +6156,31 @@
         syncTypingBubble(room.id);
       }
 
+      // Real loudness shape of a voice note: decode the audio and take the peak of each slice (nothing is sent for this).
+      const wavePeakCache = new Map();
+      async function computeWavePeaks(url, n) {
+        const key = url + '|' + n;
+        if (wavePeakCache.has(key)) return wavePeakCache.get(key);
+        let out = null;
+        try {
+          const buf = await (await fetch(url)).arrayBuffer();
+          const AC = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AC();
+          const audio = await ctx.decodeAudioData(buf);
+          ctx.close().catch(() => {});
+          const data = audio.getChannelData(0), step = Math.max(1, Math.floor(data.length / n));
+          const raw = [];
+          for (let i = 0; i < n; i++) {
+            let mx = 0;
+            for (let j = i * step, e = Math.min(data.length, j + step); j < e; j += 4) { const v = Math.abs(data[j]); if (v > mx) mx = v; }
+            raw.push(mx);
+          }
+          const top = Math.max(...raw, 0.001);
+          out = raw.map((v) => Math.pow(v / top, 0.7));
+        } catch {}
+        wavePeakCache.set(key, out);
+        return out;
+      }
       let voiceRate = 1; // the speed you last picked carries over to the next voice note
       function buildVoicePlayer(url, durationMs) {
         const div = document.createElement('div');
@@ -6091,21 +6191,31 @@
         div.innerHTML = `
           <button type="button" class="voice-play-btn" aria-label="Play voice note">${ICON_PLAY}</button>
           <div class="voice-track">
-            <div class="voice-bar"><div class="voice-fill"></div></div>
+            <div class="voice-wave" role="slider" aria-label="Voice note position"></div>
             <div class="voice-meta mono"><span class="v-time">${fmtSec(dur)}</span><button type="button" class="v-rate" aria-label="Playback speed" title="Playback speed">${voiceRate}x</button></div>
           </div>
         `;
         const playBtn = div.querySelector('.voice-play-btn');
-        const fill = div.querySelector('.voice-fill');
-        const bar = div.querySelector('.voice-bar');
+        const bar = div.querySelector('.voice-wave');
+        const NBARS = 38;
+        let seed = 7; for (const ch of String(url)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+        for (let i = 0; i < NBARS; i++) {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          const b = document.createElement('i');
+          b.style.height = (22 + (seed >>> 24) / 255 * 50) + '%';   // placeholder shape until the real one is measured
+          bar.appendChild(b);
+        }
+        const bars = [...bar.children];
+        const paint = (frac) => { const n = Math.round(frac * NBARS); bars.forEach((b, i) => b.classList.toggle('on', i < n)); };
+        computeWavePeaks(url, NBARS).then((pk) => { if (pk) pk.forEach((v, i) => { bars[i].style.height = Math.max(10, Math.round(v * 100)) + '%'; }); });
         const tLabel = div.querySelector('.v-time');
         const rBtn = div.querySelector('.v-rate');
         audio.onloadedmetadata = () => { if (isFinite(audio.duration) && audio.duration > 0) { dur = audio.duration; tLabel.textContent = fmtSec(dur); } };
         audio.ontimeupdate = () => {
           tLabel.textContent = fmtSec(audio.currentTime);
-          fill.style.width = dur > 0 ? `${(audio.currentTime / dur) * 100}%` : '0%';
+          paint(dur > 0 ? audio.currentTime / dur : 0);
         };
-        audio.onended = () => { playBtn.innerHTML = ICON_PLAY; fill.style.width = '0%'; tLabel.textContent = fmtSec(dur); };
+        audio.onended = () => { playBtn.innerHTML = ICON_PLAY; paint(0); tLabel.textContent = fmtSec(dur); };
         playBtn.onclick = () => {
           if (audio.paused) { audio.playbackRate = rate; audio.play().catch(() => {}); playBtn.innerHTML = ICON_PAUSE; }
           else { audio.pause(); playBtn.innerHTML = ICON_PLAY; }
@@ -6175,7 +6285,7 @@
         });
       }
 
-      async function sendAttachment(file, mode) {
+      async function sendAttachment(file, mode, extra) {
         const room = state.rooms.find(r => r.id === state.activeRoomId);
         if (!file || !room) return;
         if (guardBlocked(room)) return;
@@ -6221,12 +6331,14 @@
           setPendingUpload(room.id, up, 35, 'Encrypting…');
 
           const inp = $('msgInput');
-          const caption = inp.value.trim();
+          const caption = extra?.noCaption ? '' : inp.value.trim();
           const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
           const frame = encodeAttachmentFrame({
             fileName,
             fileSize: bytes.length,
             mimeType,
+            ...(extra?.sticker ? { sticker: true } : {}),
+            ...(extra?.gif ? { gif: true } : {}),
             ...(caption ? { caption } : {}),
             ...(state.replyTo ? { replyTo: state.replyTo } : {})
           }, bytes);
@@ -6244,14 +6356,14 @@
           };
 
           if (localOnly(room.id)) {
-            inp.value = '';
+            if (!extra?.noCaption) inp.value = '';
             clearReplyTarget();
             resizeMsgInput();
             await deliverOfflineMessage(msg);
             return;
           }
           const how = publishMessage(msg);
-          inp.value = '';
+          if (!extra?.noCaption) inp.value = '';
           clearReplyTarget();
           resizeMsgInput();
           if (how === 'queued') showNotice('No connection: it will send when you are back online'); else trackSocketDrain(msg.id);
@@ -6428,6 +6540,34 @@
         }
       }
 
+      async function sendVoiceBlob(blob, durationMs) {
+        try {
+          const room = state.rooms.find(r => r.id === state.activeRoomId);
+          if (!room || !blob.size) return;
+          const k = await getRoomKey(room, room.keyVersion);
+          if (!k) return showNotice('Waiting for room encryption key.');
+          const buf = new Uint8Array(await blob.arrayBuffer());
+          const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
+          const enc = await encryptPayload(k, buf, aad, state.identity.ecdsaPrivateKey);
+          const msg = {
+            id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+            roomId: room.id, senderId: state.identity.userId, kind: 'voice',
+            ...enc, keyVersion: room.keyVersion, mimeType: blob.type,
+            durationMs,
+            ...(state.replyTo ? { replyTo: state.replyTo } : {}),
+            createdAt: Date.now()
+          };
+          clearReplyTarget();
+          if (localOnly(msg.roomId)) {
+            await deliverOfflineMessage(msg);
+          } else if (publishMessage(msg) === 'queued') {
+            showNotice('No connection: the voice note will send when you are back online');
+          }
+        } catch (err) {
+          showNotice(err.message || 'Failed to send voice note.');
+        }
+      }
+
       $('recStartBtn').onclick = async () => {
         if (!navigator.mediaDevices?.getUserMedia) return showNotice('Microphone access requires HTTPS or localhost.');
         try {
@@ -6442,6 +6582,9 @@
           $('textComposer').classList.add('hidden');
           $('recComposer').classList.remove('hidden');
           $('recTimer').textContent = '0:00';
+          $('recPreview').classList.add('hidden'); $('recPreview').innerHTML = '';
+          document.querySelector('#recComposer .rec-bar').classList.remove('hidden');
+          $('recPreviewBtn').classList.remove('hidden');
           const wave = $('recWave');
           wave.innerHTML = Array(18).fill('<div class="rec-col" style="height:6px"></div>').join('');
           let ctx = null;
@@ -6465,45 +6608,40 @@
             }, 250);
           }
 
-          const stopRec = (send) => {
+          const recBar = document.querySelector('#recComposer .rec-bar');
+          const resetComposer = () => {
+            $('recComposer').classList.add('hidden');
+            $('textComposer').classList.remove('hidden');
+            const pv = $('recPreview'); pv.classList.add('hidden'); pv.innerHTML = '';
+            recBar.classList.remove('hidden');
+            $('recPreviewBtn').classList.remove('hidden');
+          };
+          // mode: 'send' | 'cancel' | 'preview' (stop and listen first, with the waveform, before sending)
+          const stopRec = (mode) => {
             clearInterval(state.recInterval);
             rec.onstop = async () => {
               stream.getTracks().forEach(t => t.stop());
               if (ctx) ctx.close().catch(() => {});
-              $('recComposer').classList.add('hidden');
-              $('textComposer').classList.remove('hidden');
-              if (!send) return;
-              try {
-                const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-                const room = state.rooms.find(r => r.id === state.activeRoomId);
-                if (!room || !blob.size) return;
-                const k = await getRoomKey(room, room.keyVersion);
-                if (!k) return showNotice('Waiting for room encryption key.');
-                const buf = new Uint8Array(await blob.arrayBuffer());
-                const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
-                const enc = await encryptPayload(k, buf, aad, state.identity.ecdsaPrivateKey);
-                const msg = {
-                  id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
-                  roomId: room.id, senderId: state.identity.userId, kind: 'voice',
-                  ...enc, keyVersion: room.keyVersion, mimeType: blob.type,
-                  durationMs: Date.now() - started,
-                  ...(state.replyTo ? { replyTo: state.replyTo } : {}),
-                  createdAt: Date.now()
-                };
-                clearReplyTarget();
-                if (localOnly(msg.roomId)) {
-                  await deliverOfflineMessage(msg);
-                } else if (publishMessage(msg) === 'queued') {
-                  showNotice('No connection: the voice note will send when you are back online');
-                }
-              } catch (err) {
-                showNotice(err.message || 'Failed to send voice note.');
-              }
+              const durationMs = Date.now() - started;
+              if (mode === 'cancel') return resetComposer();
+              const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+              if (!blob.size) return resetComposer();
+              if (mode === 'send') { resetComposer(); return sendVoiceBlob(blob, durationMs); }
+              const url = URL.createObjectURL(blob);
+              const pv = $('recPreview');
+              pv.innerHTML = '';
+              pv.appendChild(buildVoicePlayer(url, durationMs));
+              pv.classList.remove('hidden');
+              recBar.classList.add('hidden');
+              $('recPreviewBtn').classList.add('hidden');
+              $('recCancelBtn').onclick = () => { resetComposer(); setTimeout(() => URL.revokeObjectURL(url), 500); };
+              $('recSendBtn').onclick = () => { resetComposer(); sendVoiceBlob(blob, durationMs); setTimeout(() => URL.revokeObjectURL(url), 500); };
             };
             if (rec.state !== 'inactive') rec.stop();
           };
-          $('recCancelBtn').onclick = () => stopRec(false);
-          $('recSendBtn').onclick = () => stopRec(true);
+          $('recCancelBtn').onclick = () => stopRec('cancel');
+          $('recSendBtn').onclick = () => stopRec('send');
+          $('recPreviewBtn').onclick = () => stopRec('preview');
         } catch (err) { showNotice(err.message || 'Microphone permission denied'); }
       };
 
@@ -6800,6 +6938,8 @@
         if (top && top.kind === 'lightbox') { closeMediaLightbox(); return true; }
         if (top && top.kind === 'action') { closeMsgActionMenu(); return true; }
         if (am && !am.classList.contains('hidden')) { am.classList.add('hidden'); return true; }
+        const sp = $('stickerPanel');
+        if (sp && !sp.classList.contains('hidden')) { sp.classList.add('hidden'); return true; }
         if (!$('modalBackdrop').classList.contains('hidden')) {
           if (settingsSubBack) { settingsSubBack(); return true; }
           closeModal();
@@ -7404,14 +7544,15 @@
               renderChatThemePicker(themeGroup, {
                 currentThemeId: currentTheme,
                 customBg: currentBg,
-                onSelectTheme: (themeId) => setRoomPrefs(room.id, { theme: themeId }),
-                onUploadCustomBg: (dataUrl) => setRoomPrefs(room.id, { theme: 'custom', customBg: dataUrl }),
+                onSelectTheme: (themeId) => { setRoomPrefs(room.id, { theme: themeId }); shareRoomTheme(room); },
+                onUploadCustomBg: (dataUrl) => { setRoomPrefs(room.id, { theme: 'custom', customBg: dataUrl }); shareRoomTheme(room); },
                 onRemoveCustomBg: () => {
                   const p = getRoomPrefs(room.id);
                   setRoomPrefs(room.id, { customBg: '', theme: p.theme === 'custom' ? 'default' : p.theme });
+                  shareRoomTheme(room);
                 },
                 currentTint,
-                onSelectTint: (tintId) => setRoomPrefs(room.id, { bubbleTint: tintId })
+                onSelectTint: (tintId) => { setRoomPrefs(room.id, { bubbleTint: tintId }); shareRoomTheme(room); }
               });
               panel.appendChild(themeGroup);
 
@@ -7466,6 +7607,7 @@
                 renderRooms();
                 updateThreadHeader(room);
                 renderTab();
+                shareRoomTheme(room);
                 showNotice('Chat theme reset to defaults');
               };
               actions.append(setDefBtn, resetBtn);
@@ -10415,8 +10557,107 @@
       $('lightboxClose').onclick = () => closeMediaLightbox();
       $('mediaLightbox').onclick = (e) => { if (lb.moved || lb.s > 1.01) { lb.moved = false; return; } if (e.target === $('mediaLightbox') || e.target === $('lightboxBody')) closeMediaLightbox(); };
 
+      // ───────── stickers and GIFs ─────────
+      // Stickers are drawn on the phone and sent as an encrypted picture. GIFs come from GIPHY (you add a free key);
+      // the chosen GIF is downloaded and sent as an encrypted attachment, so your contact never touches GIPHY.
+      const GIPHY_KEY_STORE = 'sotto_giphy_key';
+      const GIPHY_DEFAULT_KEY = '';
+      const getGiphyKey = () => { try { return localStorage.getItem(GIPHY_KEY_STORE) || GIPHY_DEFAULT_KEY; } catch { return GIPHY_DEFAULT_KEY; } };
+      const STICKERS = ['😀','😂','🤣','😍','🥰','😘','😎','🤩','🥳','😭','😡','🥺','😴','🤔','🙄','😱','🤗','🤝','👍','👎','👏','🙏','💪','🔥','💯','✨','🎉','🎂','🎁','❤️','💔','💖','🌹','🌙','⭐','☀️','🌈','☕','🍕','🍔','🍟','🍦','⚽','🎮','🎵','🚗','✈️','🏠','🐶','🐱','🦁','🐼','🐢','🦋','👋','🫶','🤞','✌️','🤌','💩','👻','🤖','🎯','🏆','💎','📌'];
+      function stickerFile(emoji) {
+        return new Promise((resolve) => {
+          const c = document.createElement('canvas'); c.width = c.height = 256;
+          const g = c.getContext('2d');
+          g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '200px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+          g.fillText(emoji, 128, 140);
+          c.toBlob((b) => resolve(new File([b], 'sticker.png', { type: 'image/png' })), 'image/png');
+        });
+      }
+      let spMode = 'stickers', gifTimer = null;
+      function closeStickerPanel() { $('stickerPanel')?.classList.add('hidden'); }
+      async function sendSticker(emoji) {
+        closeStickerPanel();
+        await sendAttachment(await stickerFile(emoji), 'media', { sticker: true, noCaption: true });
+      }
+      async function sendGif(url) {
+        closeStickerPanel();
+        try {
+          const r = await fetch(url);
+          const blob = await r.blob();
+          if (blob.size > 3.5 * 1024 * 1024) return showNotice('That GIF is too large. Pick a smaller one.');
+          await sendAttachment(new File([blob], 'animation.gif', { type: 'image/gif' }), 'media', { gif: true, noCaption: true });
+        } catch { showNotice('Could not load that GIF. Check your connection.'); }
+      }
+      function renderStickerPanel() {
+        const body = $('spBody');
+        $('spTabStickers').classList.toggle('active', spMode === 'stickers');
+        $('spTabGifs').classList.toggle('active', spMode === 'gifs');
+        body.innerHTML = '';
+        if (spMode === 'stickers') {
+          const g = document.createElement('div'); g.className = 'sp-grid';
+          for (const e of STICKERS) {
+            const b = document.createElement('button'); b.type = 'button'; b.className = 'sp-sticker'; b.textContent = e;
+            b.setAttribute('aria-label', 'Send sticker ' + e);
+            b.onclick = () => sendSticker(e);
+            g.appendChild(b);
+          }
+          body.appendChild(g);
+          return;
+        }
+        const key = getGiphyKey();
+        if (!key) {
+          const note = document.createElement('div'); note.className = 'sp-note';
+          note.innerHTML = 'GIF search uses GIPHY. Create a free key at <b>developers.giphy.com</b> (Create an App > API) and paste it here. It is saved on this phone only.';
+          const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'sp-search'; inp.placeholder = 'GIPHY API key'; inp.autocomplete = 'off';
+          const save = document.createElement('button'); save.type = 'button'; save.className = 'btn-primary'; save.style.width = '100%'; save.textContent = 'Save key';
+          save.onclick = () => { const v = inp.value.trim(); if (!/^[A-Za-z0-9]{16,64}$/.test(v)) return showNotice('That does not look like a GIPHY key.'); try { localStorage.setItem(GIPHY_KEY_STORE, v); } catch {} renderStickerPanel(); };
+          body.append(note, inp, save);
+          return;
+        }
+        const search = document.createElement('input'); search.type = 'search'; search.className = 'sp-search'; search.placeholder = 'Search GIFs'; search.autocomplete = 'off';
+        const grid = document.createElement('div'); grid.className = 'gif-grid';
+        const status = document.createElement('div'); status.className = 'sp-note';
+        body.append(search, grid, status);
+        const load = async (q) => {
+          status.textContent = 'Loading…'; grid.innerHTML = '';
+          try {
+            const ep = q ? `search?q=${encodeURIComponent(q)}&` : 'trending?';
+            const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}api_key=${encodeURIComponent(key)}&limit=24&rating=pg-13`);
+            if (r.status === 401 || r.status === 403) { try { localStorage.removeItem(GIPHY_KEY_STORE); } catch {} showNotice('GIPHY rejected the key. Enter it again.'); return renderStickerPanel(); }
+            const j = await r.json();
+            status.textContent = (j.data || []).length ? 'Powered by GIPHY' : 'No GIFs found';
+            for (const d of j.data || []) {
+              const small = d.images?.fixed_width_small?.url || d.images?.fixed_width?.url;
+              const full = d.images?.fixed_width?.url || d.images?.original?.url;
+              if (!small || !full) continue;
+              const im = document.createElement('img'); im.src = small; im.loading = 'lazy'; im.alt = d.title || 'GIF';
+              im.onclick = () => sendGif(full);
+              grid.appendChild(im);
+            }
+          } catch { status.textContent = 'Could not reach GIPHY. Check your connection.'; }
+        };
+        search.oninput = () => { clearTimeout(gifTimer); gifTimer = setTimeout(() => load(search.value.trim()), 450); };
+        load('');
+      }
+      $('stickerBtn').onclick = (e) => {
+        e.stopPropagation();
+        $('attachMenu').classList.add('hidden');
+        const p = $('stickerPanel');
+        const open = p.classList.contains('hidden');
+        p.classList.toggle('hidden', !open);
+        if (open) renderStickerPanel();
+      };
+      $('spTabStickers').onclick = () => { spMode = 'stickers'; renderStickerPanel(); };
+      $('spTabGifs').onclick = () => { spMode = 'gifs'; renderStickerPanel(); };
+      document.addEventListener('click', (e) => {
+        const p = $('stickerPanel');
+        if (p && !p.classList.contains('hidden') && !p.contains(e.target) && !$('stickerBtn').contains(e.target)) closeStickerPanel();
+      });
+
+
       $('attachBtn').onclick = (e) => {
         e.stopPropagation();
+        closeStickerPanel();
         $('attachMenu').classList.toggle('hidden');
       };
       $('attachMediaBtn').onclick = () => {
@@ -10446,6 +10687,7 @@
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           $('attachMenu')?.classList.add('hidden');
+          closeStickerPanel();
           closeMsgActionMenu();
           closeMediaLightbox();
           if (!$('modalBackdrop').classList.contains('hidden')) closeModal();
