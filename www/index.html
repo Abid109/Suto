@@ -10736,6 +10736,36 @@
       }
       let spMode = 'stickers', gifTimer = null;
       function closeStickerPanel() { $('stickerPanel')?.classList.add('hidden'); }
+      // Keyboard stickers (Gboard Emoji Kitchen, GIFs, stickers) arrive as pasted or dropped images.
+      async function sendKeyboardImage(file) {
+        if (!file || !state.activeRoomId) return;
+        const t = (file.type || '').toLowerCase();
+        const extra = t === 'image/gif' ? { gif: true, noCaption: true } : { sticker: true, noCaption: true };
+        const name = file.name && /\.\w+$/.test(file.name) ? file.name : 'sticker.' + (t.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        await sendAttachment(new File([file], name, { type: t || 'image/png' }), 'media', extra);
+      }
+      (function wireKeyboardImages() {
+        const box = $('msgInput');
+        if (!box) return;
+        const pick = (dt) => {
+          const items = dt && dt.files ? Array.from(dt.files) : [];
+          return items.filter(f => /^image\//.test(f.type || ''));
+        };
+        box.addEventListener('paste', (e) => {
+          const imgs = pick(e.clipboardData);
+          if (!imgs.length) return;
+          e.preventDefault();
+          imgs.forEach(f => sendKeyboardImage(f));
+        });
+        box.addEventListener('drop', (e) => {
+          const imgs = pick(e.dataTransfer);
+          if (!imgs.length) return;
+          e.preventDefault();
+          imgs.forEach(f => sendKeyboardImage(f));
+        });
+        box.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); });
+      })();
+
       async function sendSticker(emoji) {
         closeStickerPanel();
         await sendAttachment(await stickerFile(emoji), 'media', { sticker: true, noCaption: true });
