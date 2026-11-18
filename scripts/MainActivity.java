@@ -62,7 +62,7 @@ public class MainActivity extends BridgeActivity {
   private static final int REQ_NOTIF = 7002;
   // True only while the app screen is in front. The WebView's document.hidden is unreliable on Android.
   static volatile boolean foreground = false;
-  private static final Object QUEUE_LOCK = new Object();
+  static final Object QUEUE_LOCK = new Object();
   private static WeakReference<MainActivity> live = new WeakReference<>(null);
   static boolean webAppAlive() { return live.get() != null; }
   private PermissionRequest pending;
@@ -119,6 +119,7 @@ public class MainActivity extends BridgeActivity {
       });
     } catch (Throwable ignored) { } // Firebase not configured in this build: push stays off
     SottoNotifier.ensureChannels(this);
+    SottoHeadless.stopNow();
     handleNotificationIntent(getIntent());
 
     // Some phones let the keyboard cover the WebView instead of resizing it, which hides the message
@@ -221,6 +222,7 @@ public class MainActivity extends BridgeActivity {
   public void onResume() {
     super.onResume();
     foreground = true;
+    SottoHeadless.stopNow();
     SottoNotifier.clearPush(this);
   }
 

@@ -25,15 +25,15 @@ public class SottoActionReceiver extends BroadcastReceiver {
         String text = t.toString().trim();
         o.put("action", "reply");
         o.put("text", text);
-        boolean delivered = MainActivity.enqueueAndDispatch(context, o);
+        boolean delivered = MainActivity.enqueueAndDispatch(context, o) || SottoHeadless.run(context);
         SottoNotifier.showReplied(context, room, text, delivered);
       } else if (SottoNotifier.ACT_READ.equals(act)) {
         o.put("action", "read");
-        MainActivity.enqueueAndDispatch(context, o);
+        if (!MainActivity.enqueueAndDispatch(context, o)) SottoHeadless.run(context);
         SottoNotifier.clearRoom(context, room);
       } else if (SottoNotifier.ACT_DECLINE.equals(act)) {
         o.put("action", "call-decline");
-        MainActivity.enqueueAndDispatch(context, o);
+        if (!MainActivity.enqueueAndDispatch(context, o)) SottoHeadless.run(context);
         SottoNotifier.cancelCall(context, room);
       }
     } catch (Exception ignored) { }

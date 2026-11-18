@@ -12,7 +12,9 @@ import java.util.Map;
 
 /**
  * Firebase Cloud Messaging entry point. A push carries no message text (everything is end-to-end encrypted),
- * only a kind ("message" or "call") and the chat id. It wakes the app process when it was not running.
+ * only a kind ("message" or "call") and the chat id. It wakes the app process when it was not running,
+ * shows a quick generic alert, and runs the web app without a screen (SottoHeadless) which fetches the message from
+ * the relay mailbox, decrypts it and replaces the alert with the real text and a Reply box.
  * If the app is already connected (open, or kept alive by the background service) the web app raises the
  * rich notification itself, so the push is ignored to avoid a double alert.
  */
@@ -51,6 +53,7 @@ public class SottoFcmService extends FirebaseMessagingService {
         SottoNotifier.showCall(this, o);
       } else {
         SottoNotifier.showPush(this, room);
+        SottoHeadless.run(this); // collect + decrypt the waiting message in the background and show its real text
       }
     } catch (Exception ignored) { }
   }
