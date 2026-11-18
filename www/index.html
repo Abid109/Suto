@@ -4138,6 +4138,18 @@
         msgsRaf = requestAnimationFrame(() => { msgsRaf = 0; renderMessages(); });
       }
 
+      // Messages are always shown in the order they were SENT, no matter in which order they arrive
+      // (relay mailbox, history sync, reconnects, retries).
+      const byTime = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
+      function insertByTime(list, item) {
+        const t = item.createdAt || 0;
+        let i = list.length;
+        while (i > 0 && (list[i - 1].createdAt || 0) > t) i--;
+        const out = list.slice();
+        out.splice(i, 0, item);
+        return out;
+      }
+
       async function ingestIncomingMessage(m, isHistory = false) {
         if (!m || !m.id) return;
         if (state.seenMsgIds.has(m.id)) {
@@ -4155,10 +4167,12 @@
         if (delScope === 'everyone') {
           m = { ...m, deleted: true };
         }
+        // A phone whose clock runs ahead must not push its messages to the bottom for good.
+        if (m.senderId !== state.identity.userId && (m.createdAt || 0) > Date.now() + 120000) m = { ...m, createdAt: Date.now() };
         saveMsgToLocalCache(m);
-        state.rawMessages[m.roomId] = [...(state.rawMessages[m.roomId] || []), m];
+        state.rawMessages[m.roomId] = insertByTime(state.rawMessages[m.roomId] || [], m);
         const dec = await decryptMsg(m, room);
-        state.messagesByRoom[m.roomId] = [...(state.messagesByRoom[m.roomId] || []), dec];
+        state.messagesByRoom[m.roomId] = insertByTime(state.messagesByRoom[m.roomId] || [], dec);
         if (dec.bigPending && m.senderId !== state.identity.userId) startBigRecovery(dec);
         if (dec.themeChange && m.senderId !== state.identity.userId) applyRemoteTheme(room, dec.themeChange, m.createdAt || Date.now());
         room.updatedAt = Math.max(room.updatedAt || 0, m.createdAt || Date.now());
@@ -5122,15 +5136,15 @@
         if (state.transport === 'http') {
           try {
             const data = await apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/messages?userId=${encodeURIComponent(state.identity.userId)}`);
-            state.rawMessages[roomId] = (data.messages || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me');
+            state.rawMessages[roomId] = (data.messages || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me').sort(byTime);
             for (const m of state.rawMessages[roomId]) { state.seenMsgIds.add(m.id); saveMsgToLocalCache(m); }
             state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           } catch {
-            state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me'));
+            state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me').sort(byTime));
             state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           }
         } else {
-          state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me'));
+          state.rawMessages[roomId] = await restoreEvictedMedia((store.messages[roomId] || []).filter(m => state.deletedByRoom[roomId]?.[m.id] !== 'me').sort(byTime));
           for (const m of state.rawMessages[roomId]) state.seenMsgIds.add(m.id);
           state.messagesByRoom[roomId] = await Promise.all(state.rawMessages[roomId].map(m => decryptMsg(m, room)));
           if (state.transport === 'mqtt' && state.mqtt && !isNotesRoom(room)) {
