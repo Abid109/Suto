@@ -1159,6 +1159,13 @@
     }
     .attach-item-title { font-size: 13px; font-weight: 600; }
     .attach-item-sub { font-size: 11px; color: var(--muted); }
+    .composer-tools { display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0; }
+    .composer-row .composer-more { display: none; }
+    .composer-row.has-text .composer-more { display: inline-flex; }
+    .composer-row.has-text:not(.tools-open) .composer-tools { display: none; }
+    .composer-more .ic { transition: transform .18s; }
+    .composer-row.tools-open .composer-more .ic { transform: rotate(180deg); }
+    @media (max-width: 440px) { .composer-tools { gap: 6px; } }
     .composer textarea {
       flex: 1;
       min-width: 0;
@@ -1975,6 +1982,7 @@
           </div>
           <div id="blockedBar" class="blocked-bar hidden"><span id="blockedBarText">You blocked this contact.</span><button id="blockedBarBtn" class="btn-outline" style="height:34px" type="button">Unblock</button></div>
           <div id="textComposer" class="composer-row">
+            <div id="composerTools" class="composer-tools">
             <button id="attachBtn" class="composer-btn ghost" type="button" aria-label="Share photo, video, or file" title="Attach photo, video, or file">
               <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
             </button>
@@ -1984,6 +1992,8 @@
             <button id="recStartBtn" class="composer-btn ghost" type="button" aria-label="Record voice note" title="Record voice note">
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
             </button>
+            </div>
+            <button id="composerMoreBtn" class="composer-btn ghost composer-more" type="button" aria-label="Show attach, GIF and voice buttons" title="Show options"><svg class="ic" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"></polyline></svg></button>
             <textarea id="msgInput" rows="1" enterkeyhint="send" placeholder="Encrypted message..."></textarea>
             <button id="sendBtn" class="composer-btn send" type="button" aria-label="Send message" title="Send">
               <svg class="ic" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
@@ -10999,7 +11009,27 @@
         const next = Math.min(120, Math.max(44, el.scrollHeight));
         el.style.height = next + 'px';
         el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden';
+        syncComposerTools();
       }
+      // While typing, the attach / GIF / voice buttons fold away behind an arrow so the text box gets the room.
+      function syncComposerTools() {
+        const row = $('textComposer'), el = $('msgInput');
+        if (!row || !el) return;
+        const has = el.value.length > 0;
+        if (!has) row.classList.remove('tools-open');
+        row.classList.toggle('has-text', has);
+      }
+      (function wireComposerMore() {
+        const btn = $('composerMoreBtn'), row = $('textComposer');
+        if (!btn || !row) return;
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', () => {
+          const open = row.classList.toggle('tools-open');
+          btn.title = open ? 'Hide options' : 'Show options';
+          const f = $('msgInput'); if (f && document.activeElement !== f) { try { f.focus(); } catch {} }
+        });
+        $('msgInput').addEventListener('input', syncComposerTools);
+      })();
 
       // Keyboard height reported by the Android shell (CSS px). Needed on phones where the keyboard
       // covers the WebView instead of shrinking it. min() keeps it correct when the view did shrink.
@@ -11056,6 +11086,20 @@
           let parsed = null;
           try { parsed = JSON.parse(existing); } catch {}
           if (parsed && parsed.userId && parsed.ecdhPrivateKey && parsed.ecdsaPrivateKey) {
+            // Open instantly from what is stored on the phone; the relay connection finishes in the background.
+            try {
+              state.identity = parsed;
+              const store = loadLocalStore();
+              for (const u of Object.values(store.users || {})) state.meshUsers.set(u.id, u);
+              state.rooms = Object.values(store.rooms)
+                .filter(r => (r.memberIds || []).includes(parsed.userId))
+                .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+                .map(hydrateMeshRoom);
+              $('setupView').classList.add('hidden');
+              $('appView').classList.remove('hidden');
+              refreshOwnProfileUI();
+              renderRooms();
+            } catch { state.identity = null; state.rooms = []; }
             try { await bootSession(parsed); return; }
             catch { enterOfflineSession(parsed); return; }
           }
