@@ -6467,6 +6467,7 @@
         if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
         window.sottoNotifDrain();
         setTimeout(pushRegisterIfNeeded, 3000);
+        setTimeout(() => autoUpdateCheck(true), 6000);
         try { natCall('setOutbox', String(state.outbox.length)); } catch {}
         setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 3500);
       }
@@ -6610,7 +6611,7 @@
         setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 800);
       }
       window.addEventListener('focus', onAppResumed);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) onAppResumed(); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) { onAppResumed(); setTimeout(() => autoUpdateCheck(false), 2500); } });
 
       async function sendText() {
         const inp = $('msgInput');
@@ -8422,6 +8423,81 @@
 
       // ───────── In-app update (Android shell only) ─────────
       const UPDATE_REPO = 'Abid109/Suto';
+      var panelUpd = null;
+      // Automatic "new version" prompt: checked when the person is in the app (after sign-in and whenever they come back).
+      const autoUpd = { pending: false, last: 0, shownBuild: 0, dlg: null };
+      window.__sottoUpd = (m) => {
+        try { panelUpd && panelUpd(m); } catch {}
+        try { autoUpdHandle(m); } catch {}
+      };
+      function autoUpdateCheck(force) {
+        const n = window.SottoUpdate;
+        if (!n || typeof n.check !== 'function' || !state.identity) return;
+        const now = Date.now();
+        if (!force && now - autoUpd.last < 20 * 60 * 1000) return;
+        autoUpd.last = now; autoUpd.pending = true;
+        try { n.check(); } catch { autoUpd.pending = false; }
+      }
+      function autoUpdHandle(m) {
+        if (!m || !autoUpd.pending) return;
+        if (m.type === 'checkerror') { autoUpd.pending = false; return; }
+        if (m.type !== 'latest') return;
+        autoUpd.pending = false;
+        let cur = {}; try { cur = JSON.parse(window.SottoUpdate.info()); } catch {}
+        if (!(m.build > (cur.versionCode || 0)) || autoUpd.shownBuild === m.build) return;
+        autoUpd.shownBuild = m.build;
+        showUpdateDialog(m, cur);
+      }
+      function showUpdateDialog(m, cur) {
+        if (autoUpd.dlg) autoUpd.dlg.remove();
+        const n = window.SottoUpdate;
+        const ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px';
+        const box = document.createElement('div');
+        box.style.cssText = 'background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow-md);max-width:360px;width:100%;padding:20px;display:flex;flex-direction:column;gap:12px';
+        const h = document.createElement('div');
+        h.style.cssText = 'font-size:17px;font-weight:700';
+        h.textContent = 'Update available';
+        const t = document.createElement('div');
+        t.style.cssText = 'font-size:14px;color:var(--muted);line-height:1.45';
+        t.textContent = 'A new version of Sotto (4.0.' + m.build + (m.size ? ', ' + (m.size / 1048576).toFixed(1) + ' MB' : '') + ') is ready. You have ' + (cur.versionName || 'an older build') + '. Your messages and keys stay on this phone during the update.';
+        const bar = document.createElement('div');
+        bar.style.cssText = 'display:none;height:6px;border-radius:6px;background:var(--surface-alt);overflow:hidden';
+        const fill = document.createElement('div');
+        fill.style.cssText = 'height:100%;width:0;background:var(--brand);transition:width .2s';
+        bar.appendChild(fill);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end';
+        const later = document.createElement('button');
+        later.type = 'button'; later.textContent = 'Later';
+        later.style.cssText = 'min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--border);background:transparent;color:var(--text);font-weight:600';
+        const go = document.createElement('button');
+        go.type = 'button'; go.className = 'btn-primary'; go.textContent = 'Update now';
+        go.style.cssText = 'min-height:44px;padding:0 18px;border-radius:12px;font-weight:600';
+        const close = () => { ov.remove(); autoUpd.dlg = null; panelUpdRestore(); };
+        const prevPanel = panelUpd;
+        const panelUpdRestore = () => { panelUpd = prevPanel; };
+        later.onclick = close;
+        go.onclick = () => {
+          go.disabled = true; later.style.display = 'none'; bar.style.display = '';
+          t.textContent = 'Downloading…';
+          panelUpd = (u) => {
+            try { prevPanel && prevPanel(u); } catch {}
+            if (!u) return;
+            if (u.type === 'progress') { fill.style.width = u.pct + '%'; t.textContent = 'Downloading… ' + u.pct + '%'; }
+            else if (u.type === 'ready') { fill.style.width = '100%'; t.textContent = 'Downloaded. Android will ask you to confirm the install.'; go.textContent = 'Install'; go.disabled = false; go.onclick = () => n.install(); n.install(); }
+            else if (u.type === 'needperm' || u.type === 'installing') { t.textContent = u.msg || 'Confirm the install in the Android dialog. Sotto restarts with all your data.'; go.textContent = 'Install'; go.disabled = false; go.onclick = () => n.install(); later.style.display = ''; }
+            else if (u.type === 'sigmismatch' || u.type === 'error') { t.textContent = u.msg || 'Update failed.'; bar.style.display = 'none'; go.style.display = 'none'; later.style.display = ''; later.textContent = 'Close'; }
+          };
+          try { n.download(m.url); } catch (e) { t.textContent = 'Update failed.'; }
+        };
+        row.append(later, go);
+        box.append(h, t, bar, row);
+        ov.appendChild(box);
+        document.body.appendChild(ov);
+        autoUpd.dlg = ov;
+      }
+      setInterval(() => { if (!document.hidden) autoUpdateCheck(false); }, 5 * 60 * 1000);
       function buildUpdatePanel() {
         const native = window.SottoUpdate;
         const wrap = document.createElement('div');
@@ -8504,7 +8580,7 @@
           return wrap;
         }
 
-        window.__sottoUpd = (m) => {
+        panelUpd = (m) => {
           if (!m) return;
           if (m.type === 'latest') applyLatest(m.build, m.url, m.size);
           else if (m.type === 'checkerror') showCheck(m.msg);

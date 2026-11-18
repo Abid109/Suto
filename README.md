@@ -202,3 +202,6 @@ A message is only marked "Not delivered" when the other person is online right n
 ## Sending when the app is closed
 
 If a message cannot be sent (no internet, relay down), it waits in the outbox and the app tells Android how many are waiting. Android then runs a small background job as soon as the phone has internet, even if Sotto is swiped away; the job starts the app without a screen for a short time, connects, sends the waiting messages and checks again until the outbox is empty. It does not run when "Force stop" was used in Android settings (Android blocks all apps from running after that until you open them again).
+
+## Update prompt
+When you open Sotto (and again when you come back to it, at most every 20 minutes) the Android app checks the latest GitHub release. If a newer build exists, an "Update available" box appears with **Update now** (downloads inside the app, then Android asks to confirm the install; messages and keys stay) or **Later** (asked again next time you open the app). Settings > Updates still has the manual check.
