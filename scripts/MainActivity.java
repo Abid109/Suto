@@ -121,6 +121,7 @@ public class MainActivity extends BridgeActivity {
     SottoNotifier.ensureChannels(this);
     SottoHeadless.stopNow();
     handleNotificationIntent(getIntent());
+    SottoShare.handle(this, getIntent());
 
     // Some phones let the keyboard cover the WebView instead of resizing it, which hides the message
     // box. Tell the page how tall the keyboard is so it can shrink its own layout.
@@ -216,6 +217,7 @@ public class MainActivity extends BridgeActivity {
     super.onNewIntent(intent);
     setIntent(intent);
     handleNotificationIntent(intent);
+    SottoShare.handle(this, intent);
   }
 
   @Override
@@ -435,6 +437,15 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public boolean isForeground() { return foreground; }
+
+    @JavascriptInterface
+    public String takeShared() { return SottoShare.takePending(); }
+
+    @JavascriptInterface
+    public String readShared(String path, double offset, int len) { return SottoShare.readChunk(MainActivity.this, path, (long) offset, len); }
+
+    @JavascriptInterface
+    public void setShareTargets(String json) { SottoShare.publishTargets(MainActivity.this, json); }
 
     @JavascriptInterface
     public String fcmToken() { return SottoFcmService.token(MainActivity.this); }

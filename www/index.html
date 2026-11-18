@@ -3714,6 +3714,7 @@
       }
 
       function renderRooms() {
+        scheduleShareTargets();
         const q = $('roomFilter').value.trim().toLowerCase();
         const list = $('roomList');
         const filtered = state.rooms
@@ -4367,7 +4368,10 @@
         // Only call it "not delivered" when the other phone is known to send receipts.
         if (!others.some(id => state.receipts.__cap?.[id])) return 'sent';
         const since = Math.max(m.createdAt || 0, state.retryAt[m.id] || 0);
-        if (!levels.some(x => x > 0) && Date.now() - since > UNDELIVERED_AFTER_MS) return 'failed';
+        // "Not delivered" only when they are online right now and still got nothing. A phone that is offline will
+        // receive it when it comes back (relay mailbox / automatic resend), so that is just "Sent", not a failure.
+        const peerOnline = others.some(id => getUserPresence(id).online);
+        if (peerOnline && !levels.some(x => x > 0) && Date.now() - since > UNDELIVERED_AFTER_MS) return 'failed';
         return 'sent';
       }
 
@@ -6457,6 +6461,7 @@
         if (!asked) { try { localStorage.setItem('sotto_perm_asked_v1', '1'); } catch {} natCall('requestAll'); }
         window.sottoNotifDrain();
         setTimeout(pushRegisterIfNeeded, 3000);
+        setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 3500);
       }
       // Native pokes sottoNotifDrain itself when an action arrives; this is only a slow safety net, and
       // coming back to the app drains at once (see the visibility/focus hooks).
@@ -6498,11 +6503,104 @@
       }
       setInterval(() => { if (PUSH_ENDPOINT && nativeNotifyInit) pushRegisterIfNeeded(); }, 60000);
 
+      // ───────── share into Sotto from other apps (Android share sheet) ─────────
+      // Other apps hand over text and files; the chat is chosen in a picker, or already known when the person tapped
+      // one of the chat shortcuts shown in the share sheet. Files are sent through the normal encrypted attachment path.
+      function b64ToBytes(b64) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+      async function readSharedFile(f) {
+        const n = nat();
+        if (!n || !n.readShared) throw new Error('Sharing is not available.');
+        const CH = 768 * 1024, parts = [];
+        for (let off = 0; off < f.size; off += CH) {
+          const b64 = n.readShared(f.path, off, Math.min(CH, f.size - off));
+          if (!b64) throw new Error('Could not read the shared file.');
+          parts.push(b64ToBytes(b64));
+          if (off % (8 * CH) === 0) await new Promise(r => setTimeout(r, 0));
+        }
+        return new File(parts, f.name || 'shared', { type: f.mime || 'application/octet-stream' });
+      }
+      async function deliverShare(roomId, p) {
+        const room = state.rooms.find(r => r.id === roomId);
+        if (!room) return showNotice('That chat is no longer available.');
+        await selectRoom(roomId);
+        try {
+          const files = Array.isArray(p.files) ? p.files : [];
+          if (files.length) showNotice(files.length > 1 ? `Sending ${files.length} files…` : 'Sending…');
+          for (const f of files) {
+            const file = await readSharedFile(f);
+            await sendAttachment(file, /^(image|video)\//.test(file.type) ? 'media' : 'file');
+          }
+          let text = String(p.text || '').trim();
+          const subject = String(p.subject || '').trim();
+          if (text && subject && !text.includes(subject)) text = subject + '\n' + text;
+          if (text) { $('msgInput').value = text; await sendText(); }
+          if (files.length || text) showNotice('Sent to ' + roomName(room));
+        } catch (err) { showNotice(err.message || 'Could not send what you shared.'); }
+      }
+      function showSharePicker(p) {
+        const nFiles = (p.files || []).length;
+        const what = [nFiles ? (nFiles === 1 ? (p.files[0].name || '1 file') : nFiles + ' files') : '', p.text ? '“' + String(p.text).trim().slice(0, 70) + (String(p.text).length > 70 ? '…' : '') + '”' : ''].filter(Boolean).join(' + ');
+        openModal('Send to…', what, (body) => {
+          const search = document.createElement('input');
+          search.type = 'search'; search.placeholder = 'Search chats'; search.autocomplete = 'off'; search.style.marginBottom = '10px';
+          const list = document.createElement('div'); list.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+          body.append(search, list);
+          const render = () => {
+            const q = search.value.trim().toLowerCase();
+            list.innerHTML = '';
+            const rooms = [...state.rooms].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).filter(r => !q || roomName(r).toLowerCase().includes(q));
+            if (!rooms.length) { const e = document.createElement('div'); e.className = 'sp-note'; e.textContent = 'No chats found.'; list.appendChild(e); return; }
+            for (const r of rooms) {
+              const b = document.createElement('button');
+              b.type = 'button'; b.className = 'attach-item';
+              const av = document.createElement('div'); av.className = 'avatar'; av.style.cssText = 'width:38px;height:38px;flex:none';
+              renderAvatarInto(av, (r.type === 'dm' ? getOtherMember(r) : null) || roomName(r));
+              const nm = document.createElement('div'); nm.style.cssText = 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+              nm.textContent = isNotesRoom(r) ? roomName(r) + ' (just you)' : roomName(r);
+              b.append(av, nm);
+              b.onclick = () => { closeModal(); deliverShare(r.id, p); };
+              list.appendChild(b);
+            }
+          };
+          search.oninput = render;
+          render();
+        });
+      }
+      window.sottoShareCheck = function () {
+        try {
+          const n = nat();
+          if (!n || !n.takeShared || !state.identity || !state.rooms.length) return;   // not signed in yet: keep it pending
+          if (n.isForeground && !n.isForeground()) return;   // never from the hidden background page
+          const j = n.takeShared();
+          if (!j) return;
+          const p = JSON.parse(j);
+          const has = (p.text && String(p.text).trim()) || (p.files && p.files.length);
+          if (p.room && state.rooms.some(r => r.id === p.room)) {
+            if (has) deliverShare(p.room, p); else selectRoom(p.room);
+          } else if (has) showSharePicker(p);
+        } catch {}
+      };
+      let shareTargetsSig = '', shareTargetsTimer = null;
+      function scheduleShareTargets() {
+        if (shareTargetsTimer || !nat() || !nat().setShareTargets) return;
+        shareTargetsTimer = setTimeout(() => {
+          shareTargetsTimer = null;
+          try {
+            const top = [...(state.rooms || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6).map(r => ({ id: r.id, title: roomName(r) }));
+            const sig = JSON.stringify(top);
+            if (sig === shareTargetsSig) return;
+            shareTargetsSig = sig;
+            natCall('setShareTargets', sig);
+          } catch {}
+        }, 3000);
+      }
+
       function onAppResumed() {
         if (nativeNotifyInit) window.sottoNotifDrain();
         try { expireStalePresence(); } catch {}
         try { purgeExpired(); } catch {}
         pushRegisterIfNeeded();
+        setTimeout(() => window.sottoShareCheck && window.sottoShareCheck(), 800);
       }
       window.addEventListener('focus', onAppResumed);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) onAppResumed(); });
