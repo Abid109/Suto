@@ -208,3 +208,12 @@ When you open Sotto (and again when you come back to it, at most every 20 minute
 
 ## Stickers
 The sticker panel has four tabs: **Emoji**, **Stickers** (GIPHY transparent stickers), **GIFs** and **★ Mine**. *My stickers* are saved on the phone: add from your photos with **+**, press and hold any GIPHY sticker/GIF to save it, or open the menu of a sticker/GIF in a chat and tap **Add to my stickers**. Press and hold one in *Mine* to remove it. GIPHY stickers need the updated `gifs` function: `supabase functions deploy gifs --no-verify-jwt` (same key, no new secret).
+
+## Built-in call relay (TURN)
+
+Calls use a relay automatically, so they connect across mobile data and strict networks with nothing to set up. The app fetches relay credentials from a Supabase function (`supabase/functions/turn`) that holds your Metered account details.
+
+1. Create a free account at metered.ca. Note your app name (the part before `.metered.live`) and your API key (dashboard > TURN Server).
+2. Deploy: `supabase functions deploy turn --no-verify-jwt`, then `supabase secrets set METERED_APP=<name> METERED_API_KEY=<key>`. (Or paste `index.ts` into Edge Functions in the dashboard, turn Verify JWT off, and add the two secrets there.)
+
+A relay typed in Settings > Privacy still takes priority. Calls remain end-to-end encrypted; the relay only forwards encrypted packets.
