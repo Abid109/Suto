@@ -138,6 +138,7 @@ final class SottoHeadless {
     @JavascriptInterface public void requestNotifications() { }
     @JavascriptInterface public void requestBattery() { }
     @JavascriptInterface public void setBackground(String on) { }
+    @JavascriptInterface public void setOutbox(String n) { try { SottoOutboxJob.update(c, Integer.parseInt(n.trim())); } catch (Exception ignored) { } }
     @JavascriptInterface public void openAppSettings() { }
     @JavascriptInterface public void openBatterySettings() { }
     @JavascriptInterface public void test() { }

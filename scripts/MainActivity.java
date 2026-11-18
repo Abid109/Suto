@@ -65,6 +65,11 @@ public class MainActivity extends BridgeActivity {
   static final Object QUEUE_LOCK = new Object();
   private static WeakReference<MainActivity> live = new WeakReference<>(null);
   static boolean webAppAlive() { return live.get() != null; }
+  static void evalLive(final String js) {
+    final MainActivity a = live.get();
+    if (a == null) return;
+    a.runOnUiThread(() -> { try { a.getBridge().getWebView().evaluateJavascript(js, null); } catch (Exception ignored) { } });
+  }
   private PermissionRequest pending;
   private boolean bridgeChecked = false;
   private int lastKb = -1;
@@ -474,6 +479,9 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public void start() { if (SottoNotifier.backgroundEnabled(MainActivity.this)) SottoService.start(MainActivity.this); }
+
+    @JavascriptInterface
+    public void setOutbox(String n) { try { SottoOutboxJob.update(MainActivity.this, Integer.parseInt(n.trim())); } catch (Exception ignored) { } }
 
     @JavascriptInterface
     public void setBackground(String on) {
