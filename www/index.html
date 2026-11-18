@@ -9881,12 +9881,12 @@
       }
 
       let mqttConnectPromise = null;
-      async function connectBuiltinWssRelay(id) {
+      async function connectBuiltinWssRelay(id, timeoutMs = 3800) {
         if (mqttConnectPromise) return mqttConnectPromise;
         mqttConnectPromise = (async () => {
           if (state.mqtt) { try { state.mqtt.close(); } catch {} state.mqtt = null; }
           const client = new MqttMesh(BUILTIN_WSS_RELAYS, `sotto_${id.userId}_${Math.random().toString(36).slice(2, 6)}`);
-          await client.connect(3800);
+          await client.connect(timeoutMs);
           const connectedUrl = client.activeUrls.map(u => new URL(u).hostname).join(', ');
 
           state.transport = 'mqtt';
@@ -9961,8 +9961,9 @@
       }
 
       window.addEventListener('online', () => {
-        if (state.identity && state.transport === 'mqtt' && (!state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN)) {
-          connectBuiltinWssRelay(state.identity).catch(() => updateConnectionBanner());
+        if (relayNeeded()) {
+          if (state.transport === 'offline') tryRelayNow(9000).then(ok => { if (!ok) scheduleOfflineRetry(); });
+          else connectBuiltinWssRelay(state.identity, 9000).catch(() => updateConnectionBanner());
         } else if (state.identity && state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
           broadcastPresence(true, true);
         }
@@ -9980,8 +9981,9 @@
         if (document.hidden) stopTyping();
         else if (state.identity) { markRoomSeen(state.activeRoomId); setTimeout(resyncAfterWake, 1800); }
         if (!document.hidden && state.identity) {
-          if (state.transport === 'mqtt' && (!state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN)) {
-            connectBuiltinWssRelay(state.identity).catch(() => updateConnectionBanner());
+          if (relayNeeded()) {
+            if (state.transport === 'offline') tryRelayNow(9000).then(ok => { if (!ok) scheduleOfflineRetry(); });
+            else connectBuiltinWssRelay(state.identity, 9000).catch(() => updateConnectionBanner());
           } else if (state.settings.showOnlineStatus && state.settings.shareOnlineStatus) {
             broadcastPresence(true, true);
           }
@@ -10005,8 +10007,9 @@
         };
       }
 
-      function enterOfflineSession(id) {
+      function enterOfflineSession(id, opts) {
         state.transport = 'offline';
+        state.autoReconnect = !(opts && opts.chosen);
         state.activeRelayUrl = '';
         state.identity = id;
         state.pendingIdentity = null;
@@ -10025,12 +10028,42 @@
         updateConnectionBanner();
         renderRooms();
         startPresenceLoop();
+        offlineRetryAttempt = 0;
+        scheduleOfflineRetry();
       }
 
-      async function reconnectRelay(id) {
+      async function reconnectRelay(id, timeoutMs = 3800) {
         const httpOrigin = await discoverHttpRelay();
         if (httpOrigin) { await bootHttpSession(id, httpOrigin); return; }
-        await connectBuiltinWssRelay(id);
+        await connectBuiltinWssRelay(id, timeoutMs);
+      }
+
+      // Offline because the relays could not be reached (not by choice): keep trying quietly in the background,
+      // with growing pauses, until a relay answers. Also tries again when the phone gets internet or the app returns.
+      let offlineRetryTimer = null, offlineRetryAttempt = 0, offlineRetryBusy = false;
+      function relayNeeded() {
+        return Boolean(state.identity) && (state.transport === 'offline' ? state.autoReconnect === true : (state.transport === 'mqtt' && (!state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN)));
+      }
+      async function tryRelayNow(timeoutMs = 9000) {
+        if (offlineRetryBusy || !state.identity) return false;
+        offlineRetryBusy = true;
+        try {
+          await reconnectRelay(state.identity, timeoutMs);
+          offlineRetryAttempt = 0; clearTimeout(offlineRetryTimer); offlineRetryTimer = null;
+          try { startAccountSync(); } catch {}
+          return true;
+        } catch { return false; }
+        finally { offlineRetryBusy = false; }
+      }
+      function scheduleOfflineRetry() {
+        clearTimeout(offlineRetryTimer);
+        if (state.transport !== 'offline' || state.autoReconnect !== true) return;
+        const delay = Math.min(60000, 8000 * Math.pow(1.5, offlineRetryAttempt++));
+        offlineRetryTimer = setTimeout(async () => {
+          if (state.transport !== 'offline' || state.autoReconnect !== true) return;
+          if (navigator.onLine !== false && !document.hidden) { if (await tryRelayNow(9000)) return; }
+          scheduleOfflineRetry();
+        }, delay);
       }
 
       async function bootHttpSession(id, origin) {
@@ -10505,16 +10538,26 @@
       $('continueOfflineBtn').onclick = async () => {
         try {
           const id = state.pendingIdentity || await generateIdentity($('setupName').value || 'Local User', $('setupHandle').value, $('setupBio').value);
-          enterOfflineSession(id);
+          enterOfflineSession(id, { chosen: true });
         } catch (err) { showSetupError(err.message || 'Could not initialize local keys.', false); }
       };
 
       $('reconnectBtn').onclick = async () => {
         if (!state.identity) return;
         $('reconnectBtn').disabled = true;
-        try { await reconnectRelay(state.identity); showNotice('Connected to relay.'); }
-        catch { showNotice('Relay still unreachable.'); }
-        finally { $('reconnectBtn').disabled = false; }
+        const txt = $('connBannerText'), old = txt.textContent;
+        txt.textContent = 'Connecting…';
+        state.autoReconnect = true; // pressing Reconnect means: get me online
+        clearTimeout(offlineRetryTimer);
+        let ok = false;
+        if (offlineRetryBusy) { for (let i = 0; i < 40 && offlineRetryBusy; i++) await new Promise(r => setTimeout(r, 250)); ok = state.transport !== 'offline'; }
+        if (!ok) ok = await tryRelayNow(12000);
+        if (ok) showNotice('Connected to relay.');
+        else {
+          showNotice(navigator.onLine === false ? 'No internet connection. Sotto will reconnect by itself when you are online.' : 'Could not reach the relay servers yet. Sotto keeps trying in the background.');
+          txt.textContent = old; updateConnectionBanner(); scheduleOfflineRetry();
+        }
+        $('reconnectBtn').disabled = false;
       };
 
       $('importBtn').onclick = () => $('importInput').click();
