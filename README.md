@@ -208,3 +208,7 @@ When you open Sotto (and again when you come back to it, at most every 20 minute
 
 ## Stickers
 The sticker panel has four tabs: **Emoji**, **Stickers** (GIPHY transparent stickers), **GIFs** and **★ Mine**. *My stickers* are saved on the phone: add from your photos with **+**, press and hold any GIPHY sticker/GIF to save it, or open the menu of a sticker/GIF in a chat and tap **Add to my stickers**. Press and hold one in *Mine* to remove it. GIPHY stickers need the updated `gifs` function: `supabase functions deploy gifs --no-verify-jwt` (same key, no new secret).
+
+## Message order
+
+Messages are always shown in the order they were sent, even when they arrive late or in a different order (relay mailbox, history sync, reconnects). A message with a time far in the future (a phone with a wrong clock) is placed at the time it arrived instead of sticking at the bottom.
