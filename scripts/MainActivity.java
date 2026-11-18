@@ -118,6 +118,12 @@ public class MainActivity extends BridgeActivity {
     webView.addJavascriptInterface(new LinkBridge(), "SottoLink");
     webView.addJavascriptInterface(new AuthBridge(), "SottoAuth");
     live = new WeakReference<>(this);
+    com.getcapacitor.CapacitorWebView.imageHandler = (mime, bytes) -> {
+      if (bytes == null || bytes.length == 0 || bytes.length > 12 * 1024 * 1024) return;
+      final String b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
+      final String m = mime == null ? "image/png" : mime.replaceAll("[^a-z0-9/+.-]", "");
+      evalLive("window.__sottoKbImage&&window.__sottoKbImage('" + m + "','" + b64 + "')");
+    };
     try {
       com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
         if (t.isSuccessful()) SottoFcmService.saveToken(getApplicationContext(), t.getResult());

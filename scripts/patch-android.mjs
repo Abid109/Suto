@@ -51,6 +51,55 @@ if (!xml.includes('.SottoService')) {
         <receiver android:name=".SottoActionReceiver" android:exported="false" />
     </application>`);
 }
+
+// Keyboard stickers (Gboard Emoji Kitchen, GIFs): let the WebView's text input accept images from the
+// keyboard (InputConnection.commitContent) and hand the bytes to MainActivity.
+{
+  const wv = path.join('node_modules', '@capacitor', 'android', 'capacitor', 'src', 'main', 'java', 'com', 'getcapacitor', 'CapacitorWebView.java');
+  if (fs.existsSync(wv)) {
+    let j = fs.readFileSync(wv, 'utf8');
+    if (!j.includes('SottoKeyboardImages')) {
+      j = j.replace('    private BaseInputConnection capInputConnection;', `    /** SottoKeyboardImages: receives images committed by the keyboard. */
+    public interface ImageHandler { void onImage(String mime, byte[] bytes); }
+    public static volatile ImageHandler imageHandler;
+
+    private BaseInputConnection capInputConnection;`);
+      j = j.replace('        return super.onCreateInputConnection(outAttrs);\n    }', `        InputConnection ic = super.onCreateInputConnection(outAttrs);
+        if (ic == null) return null;
+        try {
+            androidx.core.view.inputmethod.EditorInfoCompat.setContentMimeTypes(outAttrs, new String[] { "image/png", "image/gif", "image/webp", "image/jpeg" });
+            final Context ctx = getContext();
+            return androidx.core.view.inputmethod.InputConnectionCompat.createWrapper(ic, outAttrs, (info, flags, opts) -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 25 && (flags & androidx.core.view.inputmethod.InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+                        info.requestPermission();
+                    }
+                    final android.net.Uri uri = info.getContentUri();
+                    final String mime = info.getDescription().getMimeType(0);
+                    new Thread(() -> {
+                        try (java.io.InputStream in = ctx.getContentResolver().openInputStream(uri);
+                             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            ImageHandler h = imageHandler;
+                            if (h != null) h.onImage(mime, out.toByteArray());
+                        } catch (Exception ignored) { }
+                    }).start();
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+        } catch (Throwable t) {
+            return ic;
+        }
+    }`);
+      if (!j.includes('InputConnectionCompat.createWrapper')) { console.error('CapacitorWebView patch did not apply'); process.exit(1); }
+      fs.writeFileSync(wv, j);
+    }
+  }
+}
 // "Share to Sotto": appear in other apps' share sheet, with recent chats as direct targets.
 if (!xml.includes('android.intent.action.SEND"')) {
   xml = xml.replace('</activity>', `            <intent-filter>

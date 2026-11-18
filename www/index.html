@@ -10744,6 +10744,13 @@
         const name = file.name && /\.\w+$/.test(file.name) ? file.name : 'sticker.' + (t.split('/')[1] || 'png').replace('jpeg', 'jpg');
         await sendAttachment(new File([file], name, { type: t || 'image/png' }), 'media', extra);
       }
+      window.__sottoKbImage = function (mime, b64) {
+        try {
+          const bin = atob(b64), u = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          sendKeyboardImage(new File([u], 'sticker.' + (mime.split('/')[1] || 'png'), { type: mime }));
+        } catch (e) { showNotice('Could not read that sticker.'); }
+      };
       (function wireKeyboardImages() {
         const box = $('msgInput');
         if (!box) return;
