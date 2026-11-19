@@ -19,19 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Work out the version (same number for the APK and the desktop apps)
         run: echo "BUILD_NUM=$(( $(git rev-list --count HEAD) + 20 ))" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       # Capacitor 7 compiles Android code for Java 21.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
@@ -106,7 +106,7 @@ jobs:
           else cp android/app/build/outputs/apk/debug/app-debug.apk sotto-debug.apk; fi
           "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs sotto-debug.apk | head -3 || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sotto-debug-apk
           path: sotto-debug.apk
@@ -135,7 +135,7 @@ jobs:
 
       - name: Attach to GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: sotto-debug.apk
           generate_release_notes: true
