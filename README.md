@@ -236,7 +236,7 @@ Messages are always shown in the order they were sent, even when they arrive lat
 Calls use a relay automatically, so they connect across mobile data and strict networks with nothing to set up. The app fetches relay credentials from a Supabase function (`supabase/functions/turn`) that holds your Metered account details.
 
 1. Create a free account at metered.ca. Note your app name (the part before `.metered.live`) and your API key (dashboard > TURN Server).
-2. Deploy: `supabase functions deploy turn --no-verify-jwt`, then `supabase secrets set METERED_APP=<name> METERED_API_KEY=<key>`. (Or paste `index.ts` into Edge Functions in the dashboard, turn Verify JWT off, and add the two secrets there.)
+2. Deploy: `supabase functions deploy turn --no-verify-jwt`, then `supabase secrets set METERED_APP=<name> METERED_API_KEY=<key>` (or, if Metered gave you only a username and password: `METERED_USERNAME` and `METERED_PASSWORD`). (Or paste `index.ts` into Edge Functions in the dashboard, turn Verify JWT off, and add the two secrets there.)
 
 A relay typed in Settings > Privacy still takes priority. Calls remain end-to-end encrypted; the relay only forwards encrypted packets.
 
