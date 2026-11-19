@@ -6,6 +6,19 @@ End-to-end encrypted messaging, voice notes and calls. The whole app is one file
 **The APK contains `www/index.html` unchanged.** Every build verifies that (`cmp` step in the workflow).
 All Android-specific behaviour lives outside it, in `scripts/MainActivity.java`.
 
+## Download / open Sotto
+
+| Platform | Link |
+|---|---|
+| **Web (any browser, iPhone: Share > Add to Home Screen)** | **[sutto.abidabrar1212.workers.dev](https://sutto.abidabrar1212.workers.dev)** |
+| **Android** | [Download the APK](https://github.com/Abid109/Suto/releases/latest/download/sotto-debug.apk) |
+| **Windows** | [Installer](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Windows-Setup-x64.exe) · [Portable](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Windows-Portable-x64.exe) |
+| **Mac** | [Apple Silicon (M1 and newer)](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Mac-arm64.dmg) · [Intel](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Mac-x64.dmg) |
+| **Linux** | [AppImage](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Linux-x86_64.AppImage) · [.deb](https://github.com/Abid109/Suto/releases/download/desktop-latest/Sotto-4.0.0-Linux-amd64.deb) |
+
+All desktop builds are on the [desktop-latest release](https://github.com/Abid109/Suto/releases/tag/desktop-latest). They are not code-signed:
+Windows > *More info* > *Run anyway*; Mac > right-click the app > *Open*; Linux > `chmod +x` the AppImage.
+
 ## Get the APK
 
 **[Download the latest APK](https://github.com/Abid109/Suto/releases/latest/download/sotto-debug.apk)** (built from `main`), or open
