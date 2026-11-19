@@ -76,3 +76,15 @@ jobs:
             python3 scripts/make-changes.py desktop
           } > notes.md
           gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps 4.0.${BUILD_NUM} (Windows, Mac, Linux)" --notes-file notes.md
+
+      # The same build also goes to a small PUBLIC releases repo, so the in-app update keeps working when this source
+      # repo is private. Needs the secret RELEASES_TOKEN (see README, "Updates when the repo is private").
+      - name: Mirror to the public releases repo
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_REPO: Abid109/Sotto-releases
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "No RELEASES_TOKEN secret: skipping the public releases mirror."; exit 0; fi
+          gh release delete desktop-latest --cleanup-tag --yes || true
+          gh release create desktop-latest files/* --title "Sotto desktop apps 4.0.${BUILD_NUM} (Windows, Mac, Linux)" --notes-file notes.md

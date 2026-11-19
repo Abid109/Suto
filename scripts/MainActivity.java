@@ -640,7 +640,14 @@ public class MainActivity extends BridgeActivity {
   }
 
   // ───────────────────────── in-app update ─────────────────────────
-  private static final String UPDATE_URL_PREFIX = "https://github.com/Abid109/Suto/releases/download/";
+  // Where new builds are published, newest home first. The public releases repo keeps working when the source repo is
+  // private; the source repo stays as a fallback for as long as it is public.
+  private static final String[] UPDATE_REPOS = { "Abid109/Sotto-releases", "Abid109/Suto" };
+  private static boolean isUpdateUrl(String url) {
+    if (url == null) return false;
+    for (String r : UPDATE_REPOS) if (url.startsWith("https://github.com/" + r + "/releases/download/")) return true;
+    return false;
+  }
   private volatile boolean updateBusy = false;
 
   private void emitUpdate(JSONObject o) {
@@ -697,38 +704,41 @@ public class MainActivity extends BridgeActivity {
     public void check() {
       new Thread(() -> {
         try {
-          String repo = UPDATE_URL_PREFIX.replace("https://github.com/", "").replace("/releases/download/", "");
-          int build = 0;
-          String url = UPDATE_URL_PREFIX + "latest/sotto-debug.apk";
-          long size = 0;
-          String changes = "";
-          String body = fetchText("https://api.github.com/repos/" + repo + "/releases/tags/latest", "application/vnd.github+json");
-          if (body != null) {
-            JSONObject rel = new JSONObject(body);
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(rel.optString("body"));
-            if (m.find()) build = Integer.parseInt(m.group(1));
-            java.util.regex.Matcher cm = java.util.regex.Pattern.compile("<!--SOTTO_CHANGES:(.*?)-->", java.util.regex.Pattern.DOTALL).matcher(rel.optString("body"));
-            if (cm.find()) changes = cm.group(1);
-            JSONArray assets = rel.optJSONArray("assets");
-            for (int i = 0; assets != null && i < assets.length(); i++) {
-              JSONObject as = assets.getJSONObject(i);
-              if (as.optString("name").endsWith(".apk")) { url = as.optString("browser_download_url", url); size = as.optLong("size"); break; }
-            }
-          } else {
-            String page = fetchText("https://github.com/" + repo + "/releases/tag/latest", "text/html");
-            if (page != null) {
-              java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(page);
+          for (String repo : UPDATE_REPOS) {
+            int build = 0;
+            String url = "https://github.com/" + repo + "/releases/download/latest/sotto-debug.apk";
+            long size = 0;
+            String changes = "";
+            String body = fetchText("https://api.github.com/repos/" + repo + "/releases/tags/latest", "application/vnd.github+json");
+            if (body != null) {
+              JSONObject rel = new JSONObject(body);
+              java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(rel.optString("body"));
               if (m.find()) build = Integer.parseInt(m.group(1));
+              java.util.regex.Matcher cm = java.util.regex.Pattern.compile("<!--SOTTO_CHANGES:(.*?)-->", java.util.regex.Pattern.DOTALL).matcher(rel.optString("body"));
+              if (cm.find()) changes = cm.group(1);
+              JSONArray assets = rel.optJSONArray("assets");
+              for (int i = 0; assets != null && i < assets.length(); i++) {
+                JSONObject as = assets.getJSONObject(i);
+                if (as.optString("name").endsWith(".apk")) { url = as.optString("browser_download_url", url); size = as.optLong("size"); break; }
+              }
+            } else {
+              String page = fetchText("https://github.com/" + repo + "/releases/tag/latest", "text/html");
+              if (page != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(page);
+                if (m.find()) build = Integer.parseInt(m.group(1));
+              }
             }
+            if (build <= 0) continue;   // this repo has no readable release (private, missing or offline): try the next one
+            JSONObject o = new JSONObject();
+            o.put("type", "latest");
+            o.put("build", build);
+            o.put("url", url);
+            o.put("size", size);
+            o.put("changes", changes);
+            emitUpdate(o);
+            return;
           }
-          if (build <= 0) { emitUpdate("checkerror", "Could not read the latest release from GitHub. Check your connection and try again.", 0); return; }
-          JSONObject o = new JSONObject();
-          o.put("type", "latest");
-          o.put("build", build);
-          o.put("url", url);
-          o.put("size", size);
-          o.put("changes", changes);
-          emitUpdate(o);
+          emitUpdate("checkerror", "Could not read the latest release from GitHub. Check your connection and try again.", 0);
         } catch (Exception e) {
           emitUpdate("checkerror", "Could not check for updates: " + e.getMessage(), 0);
         }
@@ -762,7 +772,7 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public void download(final String url) {
-      if (url == null || !url.startsWith(UPDATE_URL_PREFIX)) { emitUpdate("error", "Unexpected update address", 0); return; }
+      if (!isUpdateUrl(url)) { emitUpdate("error", "Unexpected update address", 0); return; }
       if (updateBusy) return;
       updateBusy = true;
       new Thread(() -> {
