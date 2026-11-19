@@ -701,11 +701,14 @@ public class MainActivity extends BridgeActivity {
           int build = 0;
           String url = UPDATE_URL_PREFIX + "latest/sotto-debug.apk";
           long size = 0;
+          String changes = "";
           String body = fetchText("https://api.github.com/repos/" + repo + "/releases/tags/latest", "application/vnd.github+json");
           if (body != null) {
             JSONObject rel = new JSONObject(body);
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("Build #(\\d+)").matcher(rel.optString("body"));
             if (m.find()) build = Integer.parseInt(m.group(1));
+            java.util.regex.Matcher cm = java.util.regex.Pattern.compile("<!--SOTTO_CHANGES:(.*?)-->", java.util.regex.Pattern.DOTALL).matcher(rel.optString("body"));
+            if (cm.find()) changes = cm.group(1);
             JSONArray assets = rel.optJSONArray("assets");
             for (int i = 0; assets != null && i < assets.length(); i++) {
               JSONObject as = assets.getJSONObject(i);
@@ -724,6 +727,7 @@ public class MainActivity extends BridgeActivity {
           o.put("build", build);
           o.put("url", url);
           o.put("size", size);
+          o.put("changes", changes);
           emitUpdate(o);
         } catch (Exception e) {
           emitUpdate("checkerror", "Could not check for updates: " + e.getMessage(), 0);

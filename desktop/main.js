@@ -28,6 +28,7 @@ function saveBounds() {
 // Windows (installed .exe) and Linux (AppImage) download and install the update themselves after the person agrees.
 // Mac and the Linux .deb cannot replace themselves without paid code signing, so they are told and sent to the download page.
 const FEED = process.env.SOTTO_UPDATE_URL || 'https://github.com/Abid109/Suto/releases/download/desktop-latest';
+const API = process.env.SOTTO_RELEASE_API || 'https://api.github.com/repos/Abid109/Suto/releases/tags/desktop-latest';
 const PAGE = 'https://github.com/Abid109/Suto/releases/tag/desktop-latest';
 const canSelfUpdate = app.isPackaged && (process.platform === 'win32' ? !process.env.PORTABLE_EXECUTABLE_DIR : (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
 let updating = false, promptedFor = '';
@@ -42,6 +43,20 @@ async function latestVersion() {
   return m ? m[1] : null;
 }
 
+// "What's new": the release body carries a JSON list of changes with the build each one arrived in.
+async function whatsNew() {
+  try {
+    const r = await net.fetch(API, { headers: { accept: 'application/vnd.github+json', 'cache-control': 'no-cache' } });
+    if (!r.ok) return '';
+    const body = (await r.json()).body || '';
+    const m = body.match(/<!--SOTTO_CHANGES:([\s\S]*?)-->/);
+    if (!m) return '';
+    const mine = vnum(app.getVersion())[2] || 0;
+    const rows = JSON.parse(m[1]).filter((x) => x && x.t && Number(x.b) > mine).slice(0, 8);
+    return rows.length ? '\n\nWhat\'s new:\n' + rows.map((x) => '• ' + x.t).join('\n') : '';
+  } catch { return ''; }
+}
+
 async function checkForUpdate(manual) {
   if (updating) return;
   try {
@@ -49,8 +64,9 @@ async function checkForUpdate(manual) {
     if (!latest || !newer(latest, app.getVersion())) { if (manual) dialog.showMessageBox(win, { type: 'info', message: 'Sotto is up to date', detail: `You have version ${app.getVersion()}.` }); return; }
     if (!manual && promptedFor === latest) return;
     promptedFor = latest;
+    const news = await whatsNew();
     if (canSelfUpdate) {
-      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is ready (you have ${app.getVersion()}). Your messages and keys stay on this computer during the update.` });
+      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is ready (you have ${app.getVersion()}). Your messages and keys stay on this computer during the update.${news}` });
       if (response !== 0) return;
       const { autoUpdater } = require('electron-updater');
       updating = true;
@@ -65,7 +81,7 @@ async function checkForUpdate(manual) {
       await autoUpdater.checkForUpdates();
       autoUpdater.downloadUpdate().catch(() => {});
     } else {
-      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is available (you have ${app.getVersion()}).` });
+      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is available (you have ${app.getVersion()}).${news}` });
       if (response === 0) shell.openExternal(PAGE);
     }
   } catch (e) {

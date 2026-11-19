@@ -70,5 +70,9 @@ jobs:
         run: |
           ls -la files
           gh release delete desktop-latest --cleanup-tag --yes || true
-          gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps 4.0.${BUILD_NUM} (Windows, Mac, Linux)" \
-            --notes "Version 4.0.${BUILD_NUM}, the same number as the Android app (build #${BUILD_NUM}). Latest desktop builds from main. Windows: .exe installer (or portable .exe). Mac: .dmg (Apple Silicon = arm64, Intel = x64). Linux: .AppImage or .deb. These are not code-signed, see the README for the one-time 'allow it' step on Windows and Mac."
+          {
+            echo "Version 4.0.${BUILD_NUM}, the same number as the Android app (build #${BUILD_NUM}). Latest desktop builds from main. Windows: .exe installer (or portable .exe). Mac: .dmg (Apple Silicon = arm64, Intel = x64). Linux: .AppImage or .deb. These are not code-signed, see the README for the one-time 'allow it' step on Windows and Mac."
+            echo
+            python3 scripts/make-changes.py desktop
+          } > notes.md
+          gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps 4.0.${BUILD_NUM} (Windows, Mac, Linux)" --notes-file notes.md

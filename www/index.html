@@ -8628,6 +8628,23 @@
       const UPDATE_REPO = 'Abid109/Suto';
       var panelUpd = null;
       // Automatic "new version" prompt: checked when the person is in the app (after sign-in and whenever they come back).
+      // "What's new" list for an update: the release carries a JSON list of changes, each with the build it arrived in.
+      function updateChangesEl(changesJson, installedBuild) {
+        let rows = [];
+        try { rows = JSON.parse(changesJson || '[]'); } catch {}
+        rows = rows.filter(r => r && r.t && Number(r.b) > (installedBuild || 0)).slice(0, 8);
+        if (!rows.length) return null;
+        const box = document.createElement('div');
+        box.style.cssText = 'font-size:13px;line-height:1.45;max-height:34vh;overflow:auto;border-top:1px solid var(--border);padding-top:10px';
+        const h = document.createElement('div');
+        h.style.cssText = 'font-weight:700;margin-bottom:4px';
+        h.textContent = "What's new";
+        const ul = document.createElement('ul');
+        ul.style.cssText = 'margin:0;padding-left:18px;color:var(--muted)';
+        for (const r of rows) { const li = document.createElement('li'); li.textContent = r.t; li.style.margin = '2px 0'; ul.appendChild(li); }
+        box.append(h, ul);
+        return box;
+      }
       const autoUpd = { pending: false, last: 0, shownBuild: 0, dlg: null };
       window.__sottoUpd = (m) => {
         try { panelUpd && panelUpd(m); } catch {}
@@ -8695,7 +8712,10 @@
           try { n.download(m.url); } catch (e) { t.textContent = 'Update failed.'; }
         };
         row.append(later, go);
-        box.append(h, t, bar, row);
+        const chg = updateChangesEl(m.changes, cur.versionCode);
+        box.append(h, t);
+        if (chg) box.appendChild(chg);
+        box.append(bar, row);
         ov.appendChild(box);
         document.body.appendChild(ov);
         autoUpd.dlg = ov;
@@ -8721,6 +8741,7 @@
         let cur = {};
         try { cur = native ? JSON.parse(native.info()) : {}; } catch {}
         let found = null;
+        let panelChanges = null;
         const reassure = ' Your messages and keys stay on this device during an update.';
         const setBusy = (on) => { btn.disabled = on; };
 
@@ -8733,12 +8754,15 @@
           setBusy(false);
         };
 
-        function applyLatest(build, url, size) {
+        function applyLatest(build, url, size, changes) {
           if (build <= (cur.versionCode || 0)) {
             showCheck('You are on the latest version (' + (cur.versionName || 'build ' + build) + ').');
             return;
           }
           found = { build, url, size };
+          try { panelChanges && panelChanges.remove(); } catch {}
+          panelChanges = updateChangesEl(changes, cur.versionCode);
+          if (panelChanges) msg.after(panelChanges);
           msg.textContent = 'Version 4.0.' + build + ' is available' + (size ? ' (' + (size / 1048576).toFixed(1) + ' MB)' : '') + '. You have ' + (cur.versionName || 'an older build') + '.' + reassure;
           btn.textContent = 'Download and install';
           btn.onclick = startDownload;
@@ -8762,7 +8786,7 @@
               showCheck('You are on the latest version (' + (cur.versionName || 'build ' + build) + ').');
               return;
             }
-            applyLatest(build, asset.browser_download_url, asset.size);
+            { const cm = (rel.body || '').match(/<!--SOTTO_CHANGES:([\s\S]*?)-->/); applyLatest(build, asset.browser_download_url, asset.size, cm ? cm[1] : ''); }
           } catch (e) {
             showCheck('Could not check for updates: ' + (e.message || e));
           }
@@ -8785,7 +8809,7 @@
 
         panelUpd = (m) => {
           if (!m) return;
-          if (m.type === 'latest') applyLatest(m.build, m.url, m.size);
+          if (m.type === 'latest') applyLatest(m.build, m.url, m.size, m.changes);
           else if (m.type === 'checkerror') showCheck(m.msg);
           else if (m.type === 'progress') { bar.style.display = ''; fill.style.width = m.pct + '%'; msg.textContent = 'Downloading… ' + m.pct + '%'; }
           else if (m.type === 'ready') { fill.style.width = '100%'; msg.textContent = 'Downloaded. Android will ask you to confirm the install.'; btn.textContent = 'Install'; btn.onclick = () => native.install(); setBusy(false); native.install(); }
