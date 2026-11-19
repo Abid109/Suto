@@ -27,9 +27,15 @@ function saveBounds() {
 // ───────── update prompt ─────────
 // Windows (installed .exe) and Linux (AppImage) download and install the update themselves after the person agrees.
 // Mac and the Linux .deb cannot replace themselves without paid code signing, so they are told and sent to the download page.
-const FEED = process.env.SOTTO_UPDATE_URL || 'https://github.com/Abid109/Suto/releases/download/desktop-latest';
-const API = process.env.SOTTO_RELEASE_API || 'https://api.github.com/repos/Abid109/Suto/releases/tags/desktop-latest';
-const PAGE = 'https://github.com/Abid109/Suto/releases/tag/desktop-latest';
+// New builds are published to a public releases repo first (it keeps working when the source repo is private) and to the
+// source repo as a fallback. The first one that answers is used for the check, the notes, the download page and the update.
+const REPOS = ['Abid109/Sotto-releases', 'Abid109/Suto'];
+const sourceFor = (repo) => ({
+  feed: process.env.SOTTO_UPDATE_URL || `https://github.com/${repo}/releases/download/desktop-latest`,
+  api: process.env.SOTTO_RELEASE_API || `https://api.github.com/repos/${repo}/releases/tags/desktop-latest`,
+  page: `https://github.com/${repo}/releases/tag/desktop-latest`,
+});
+let src = sourceFor(REPOS[REPOS.length - 1]);
 const canSelfUpdate = app.isPackaged && (process.platform === 'win32' ? !process.env.PORTABLE_EXECUTABLE_DIR : (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
 let updating = false, promptedFor = '';
 const feedFile = () => process.platform === 'win32' ? 'latest.yml' : process.platform === 'darwin' ? 'latest-mac.yml' : 'latest-linux.yml';
@@ -37,16 +43,25 @@ const vnum = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
 const newer = (a, b) => { const x = vnum(a), y = vnum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
 async function latestVersion() {
-  const r = await net.fetch(`${FEED}/${feedFile()}`, { headers: { 'cache-control': 'no-cache' } });
-  if (!r.ok) throw new Error('feed ' + r.status);
-  const m = (await r.text()).match(/^version:\s*['"]?([0-9][0-9.]*)['"]?\s*$/m);
-  return m ? m[1] : null;
+  let lastErr = null;
+  for (const repo of (process.env.SOTTO_UPDATE_URL ? [REPOS[0]] : REPOS)) {
+    try {
+      const cand = sourceFor(repo);
+      const r = await net.fetch(`${cand.feed}/${feedFile()}`, { headers: { 'cache-control': 'no-cache' } });
+      if (!r.ok) throw new Error('feed ' + r.status);
+      const m = (await r.text()).match(/^version:\s*['"]?([0-9][0-9.]*)['"]?\s*$/m);
+      if (!m) throw new Error('feed has no version');
+      src = cand;
+      return m[1];
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('no update feed');
 }
 
 // "What's new": the release body carries a JSON list of changes with the build each one arrived in.
 async function whatsNew() {
   try {
-    const r = await net.fetch(API, { headers: { accept: 'application/vnd.github+json', 'cache-control': 'no-cache' } });
+    const r = await net.fetch(src.api, { headers: { accept: 'application/vnd.github+json', 'cache-control': 'no-cache' } });
     if (!r.ok) return '';
     const body = (await r.json()).body || '';
     const m = body.match(/<!--SOTTO_CHANGES:([\s\S]*?)-->/);
@@ -72,17 +87,18 @@ async function checkForUpdate(manual) {
       updating = true;
       autoUpdater.autoDownload = false; autoUpdater.autoInstallOnAppQuit = true;
       autoUpdater.on('download-progress', (p) => { try { win && win.setProgressBar(p.percent / 100); } catch {} });
-      autoUpdater.on('error', (e) => { updating = false; try { win && win.setProgressBar(-1); } catch {} dialog.showMessageBox(win, { type: 'error', message: 'The update could not be installed', detail: String(e && e.message || e).slice(0, 300) + '\n\nYou can download it from the releases page instead.' }).then(() => shell.openExternal(PAGE)); });
+      autoUpdater.on('error', (e) => { updating = false; try { win && win.setProgressBar(-1); } catch {} dialog.showMessageBox(win, { type: 'error', message: 'The update could not be installed', detail: String(e && e.message || e).slice(0, 300) + '\n\nYou can download it from the releases page instead.' }).then(() => shell.openExternal(src.page)); });
       autoUpdater.on('update-downloaded', async () => {
         try { win && win.setProgressBar(-1); } catch {}
         const r2 = await dialog.showMessageBox(win, { type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1, message: 'Update ready', detail: 'Restart Sotto to finish updating.' });
         if (r2.response === 0) { saveBounds(); autoUpdater.quitAndInstall(); } else { updating = false; }
       });
+      autoUpdater.setFeedURL({ provider: 'generic', url: src.feed });
       await autoUpdater.checkForUpdates();
       autoUpdater.downloadUpdate().catch(() => {});
     } else {
       const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is available (you have ${app.getVersion()}).${news}` });
-      if (response === 0) shell.openExternal(PAGE);
+      if (response === 0) shell.openExternal(src.page);
     }
   } catch (e) {
     if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'Could not check for updates', detail: String(e && e.message || e).slice(0, 200) });

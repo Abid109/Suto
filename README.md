@@ -257,3 +257,14 @@ Tap the group name > **Members** to see everyone in the group. The person who cr
 
 ### First message to someone who is offline
 When you start a new chat, the chat itself (with its encryption key for the other person) is now also kept on the relay in their mailbox, next to your message. Before, only the message was kept, so a phone that was off when you first wrote could not open it until both of you were online at the same time. Now they get the chat and your first message the next time they connect, even if you are offline by then.
+
+## Updates when the repo is private
+
+The in-app update (Android) and the update prompt (desktop) read the newest build from GitHub Releases. Anonymous downloads do not work on a private repo, so each build from `main` is also published to a small **public** repo, `Abid109/Sotto-releases`, which holds only the finished APK and desktop installers, never the source code. The apps check that repo first and fall back to this one while it is public.
+
+One-time setup:
+1. Create a **public** repo named `Sotto-releases` (tick "Add a README" so it has a first commit).
+2. Create a fine-grained personal access token (GitHub > Settings > Developer settings): repository access **only** `Sotto-releases`, permission **Contents: Read and write**.
+3. In this repo: Settings > Secrets and variables > Actions > New secret `RELEASES_TOKEN` = that token.
+4. Merge, wait for the next build from `main` (check that `Sotto-releases` now has the releases `latest` and `desktop-latest`), and let your phones and computers update once. Only after that make this repo private. Apps older than this change only know this repo, so they stop updating once it is private and need one manual download from `Sotto-releases`.
+5. Test builds (`test-<branch>`) stay in this repo; open them while signed in to GitHub.
