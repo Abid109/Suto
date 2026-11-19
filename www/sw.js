@@ -17,7 +17,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     try {
       const fresh = await fetch(req);
-      if (fresh && fresh.ok && (req.mode === 'navigate' || SHELL.some((p) => new URL(p, self.location).pathname === url.pathname) || url.pathname.startsWith('/themes/'))) {
+      if (fresh && fresh.ok && (req.mode === 'navigate' || SHELL.some((p) => new URL(p, self.location).pathname === url.pathname) || url.pathname.startsWith('/themes/') || url.pathname.startsWith('/vendor/'))) {
         const c = await caches.open(CACHE); c.put(req, fresh.clone());
       }
       return fresh;

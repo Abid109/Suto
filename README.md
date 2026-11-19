@@ -88,6 +88,12 @@ MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for t
 - **Dependabot** (`.github/dependabot.yml`) opens a pull request each week for newer versions of the npm packages (app and desktop) and of the GitHub Actions used by the build. Major upgrades of Capacitor and Electron are skipped on purpose (they can break the Android and desktop apps); security fixes are still proposed for them.
 - **CodeQL** (`.github/workflows/codeql.yml`) scans the app code (including the JavaScript inside `www/index.html`) and the workflow files for security problems on every push to `main`, on every pull request and once a week. Results appear under the repository's **Security > Code scanning** tab.
 
+## Camera, scan to PDF and PDF viewer
+In a chat, tap the attach button:
+- **Camera** takes a photo inside the app (front/back switch, or pick from the gallery) and sends it as an image after a preview.
+- **Scan to PDF** captures as many pages as you want, then lets you choose Original / Clean / Black & white per page, rotate, reorder or delete pages, add more, and sends one PDF. The PDF is built on the phone; nothing is uploaded anywhere else.
+- **Open** on any PDF in a chat shows it inside the app (scroll, zoom, Save). The viewer uses [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0, in `www/vendor/pdfjs/`), loaded only when you open a PDF.
+
 ## Voice and video calls
 
 Calls go directly from phone to phone. On mobile data or strict networks that only works through a
