@@ -3,6 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Sotto" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <title>Sotto — End-to-End Encrypted Messaging & Calling</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11454,6 +11462,13 @@
         }
       };
 
+      // Web version only: register the service worker so the site installs to the home screen (iPhone: Share > Add to Home Screen).
+      try {
+        const isShell = Boolean(window.SottoAndroid || window.Capacitor?.isNativePlatform?.() || (window.sottoDesktop));
+        if (!isShell && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname !== 'localhost') {
+          window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+        }
+      } catch {}
       // Boot
       (async () => {
         const existing = safeStorage.get(IDENTITY_KEY);

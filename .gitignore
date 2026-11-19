@@ -11,3 +11,5 @@ infra/.env
 *.jks
 *.keystore
 sotto-key-backup-*.json
+desktop/node_modules/
+desktop/dist/

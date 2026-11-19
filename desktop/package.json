@@ -1,0 +1,54 @@
+{
+  "name": "sotto-desktop",
+  "productName": "Sotto",
+  "version": "4.0.0",
+  "private": true,
+  "description": "Sotto desktop app: end-to-end encrypted messaging, calls and file sharing.",
+  "author": "Sotto",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64",
+    "dist:linux": "electron-builder --linux --x64",
+    "dist:mac": "electron-builder --mac --x64 --arm64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.sotto.desktop",
+    "productName": "Sotto",
+    "copyright": "Sotto",
+    "directories": { "buildResources": "build", "output": "dist" },
+    "files": ["main.js", "preload.js", "package.json"],
+    "extraResources": [{ "from": "../www", "to": "www", "filter": ["**/*", "!_headers"] }],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }],
+      "artifactName": "Sotto-${version}-Windows-${arch}.${ext}"
+    },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false, "createDesktopShortcut": true },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Network;InstantMessaging",
+      "synopsis": "End-to-end encrypted messenger",
+      "target": [{ "target": "AppImage", "arch": ["x64"] }, { "target": "deb", "arch": ["x64"] }],
+      "artifactName": "Sotto-${version}-Linux-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.social-networking",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }, { "target": "zip", "arch": ["x64", "arm64"] }],
+      "artifactName": "Sotto-${version}-Mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Sotto uses the camera for video calls and for scanning QR codes.",
+        "NSMicrophoneUsageDescription": "Sotto uses the microphone for calls and voice messages."
+      }
+    }
+  }
+}

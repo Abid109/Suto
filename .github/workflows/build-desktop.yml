@@ -1,0 +1,66 @@
+name: Build desktop apps
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'www/**', '.github/workflows/build-desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, script: dist:win,   name: windows }
+          - { os: ubuntu-latest,  script: dist:linux, name: linux }
+          - { os: macos-latest,   script: dist:mac,   name: mac }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+      - name: Build ${{ matrix.name }} app
+        working-directory: desktop
+        run: npm run ${{ matrix.script }} -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Keep only the installers
+        shell: bash
+        run: |
+          mkdir out
+          cd desktop/dist
+          for f in *.exe *.AppImage *.deb *.dmg *.zip; do [ -f "$f" ] && cp "$f" ../../out/ || true; done
+          ls -la ../../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sotto-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - name: Publish to the "desktop-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la files
+          gh release delete desktop-latest --cleanup-tag --yes || true
+          gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps (Windows, Mac, Linux)" \
+            --notes "Latest desktop builds from main. Windows: .exe installer (or portable .exe). Mac: .dmg (Apple Silicon = arm64, Intel = x64). Linux: .AppImage or .deb. These are not code-signed, see the README for the one-time 'allow it' step on Windows and Mac."
