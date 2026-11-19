@@ -59,7 +59,7 @@
           ]
         }
       ],
-      "artifactName": "Sotto-${version}-Windows-${arch}.${ext}"
+      "artifactName": "Sotto-${version}-Windows-Setup-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -115,6 +115,9 @@
         "NSCameraUsageDescription": "Sotto uses the camera for video calls and for scanning QR codes.",
         "NSMicrophoneUsageDescription": "Sotto uses the microphone for calls and voice messages."
       }
+    },
+    "portable": {
+      "artifactName": "Sotto-${version}-Windows-Portable-${arch}.${ext}"
     }
   },
   "homepage": "https://github.com/Abid109/Suto"
