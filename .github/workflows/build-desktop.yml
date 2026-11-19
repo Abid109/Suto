@@ -35,6 +35,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build ${{ matrix.name }} app
         working-directory: desktop
+        shell: bash
         run: npm run ${{ matrix.script }} -- --publish never -c.extraMetadata.version=4.0.${{ env.BUILD_NUM }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
