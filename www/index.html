@@ -1016,6 +1016,33 @@
       word-break: break-word;
     }
 
+
+    /* Camera, scanner and PDF viewer overlays */
+    .cap-overlay { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); z-index: 90; background: #000; color: #FAFAFA; display: flex; flex-direction: column; }
+    .cap-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: rgba(0,0,0,0.5); flex-shrink: 0; }
+    .cap-title { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cap-btn { height: 36px; min-width: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.12); color: #FAFAFA; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; text-decoration: none; }
+    .cap-btn.primary { background: #FAFAFA; color: #09090B; border-color: #FAFAFA; }
+    .cap-btn:disabled { opacity: .4; }
+    .cap-stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .cap-stage video, .cap-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .cap-bar { display: flex; align-items: center; justify-content: space-around; gap: 10px; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); background: rgba(0,0,0,0.5); flex-shrink: 0; }
+    .cap-shutter { width: 68px; height: 68px; border-radius: 50%; border: 4px solid #FAFAFA; background: rgba(255,255,255,0.25); cursor: pointer; padding: 0; }
+    .cap-shutter:active { background: #FAFAFA; }
+    .cap-count { position: absolute; top: 10px; right: 12px; background: rgba(0,0,0,0.6); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
+    .cap-msg { padding: 24px; text-align: center; font-size: 14px; opacity: .85; }
+    .scan-grid { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; align-content: start; }
+    .scan-page { background: #18181B; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .scan-page canvas { width: 100%; height: auto; border-radius: 4px; background: #fff; display: block; }
+    .scan-tools { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+    .scan-tools button { height: 28px; min-width: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); color: #FAFAFA; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .scan-tools button.on { background: #FAFAFA; color: #09090B; }
+    .scan-tools button:disabled { opacity: .3; }
+    .pdf-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 0; background: #27272A; -webkit-overflow-scrolling: touch; }
+    .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 100%; width: max-content; }
+    .pdf-pg { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.4); position: relative; flex-shrink: 0; }
+    .pdf-pg canvas { width: 100%; height: 100%; display: block; }
+    .file-card-open { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 8px; background: rgba(127,127,127,0.18); color: inherit; font-size: 11px; font-weight: 600; flex-shrink: 0; border: 0; cursor: pointer; margin-right: 6px; }
     /* Media Lightbox */
     .lightbox-backdrop {
       position: fixed;
@@ -1968,6 +1995,24 @@
             <div class="sp-body" id="spBody"></div>
           </div>
           <div id="attachMenu" class="attach-menu hidden">
+            <button id="attachCameraBtn" class="attach-item" type="button">
+              <span class="attach-item-ic">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+              </span>
+              <span>
+                <div class="attach-item-title">Camera</div>
+                <div class="attach-item-sub">Take a photo and send it</div>
+              </span>
+            </button>
+            <button id="attachScanBtn" class="attach-item" type="button">
+              <span class="attach-item-ic">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><line x1="7" y1="12" x2="17" y2="12"></line></svg>
+              </span>
+              <span>
+                <div class="attach-item-title">Scan to PDF</div>
+                <div class="attach-item-sub">Scan pages and send as a PDF</div>
+              </span>
+            </button>
             <button id="attachMediaBtn" class="attach-item" type="button">
               <span class="attach-item-ic">
                 <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
@@ -2036,6 +2081,50 @@
         </footer>
       </div>
     </main>
+  </div>
+
+  <!-- Camera / scanner -->
+  <div id="capOverlay" class="cap-overlay hidden">
+    <div class="cap-head">
+      <button id="capClose" class="cap-btn" type="button" aria-label="Close">&#10005;</button>
+      <div id="capTitle" class="cap-title">Camera</div>
+      <button id="capDone" class="cap-btn primary hidden" type="button">Done</button>
+    </div>
+    <div id="capCamView" class="cap-stage">
+      <video id="capVideo" playsinline muted autoplay></video>
+      <div id="capCount" class="cap-count hidden"></div>
+      <div id="capMsg" class="cap-msg hidden"></div>
+    </div>
+    <div id="capCamBar" class="cap-bar">
+      <button id="capGallery" class="cap-btn" type="button">Gallery</button>
+      <button id="capShutter" class="cap-shutter" type="button" aria-label="Take photo"></button>
+      <button id="capFlip" class="cap-btn" type="button">Flip</button>
+    </div>
+    <div id="capPrevView" class="cap-stage hidden"><img id="capPrevImg" alt="Photo preview" /></div>
+    <div id="capPrevBar" class="cap-bar hidden">
+      <button id="capRetake" class="cap-btn" type="button">Retake</button>
+      <button id="capSend" class="cap-btn primary" type="button">Send</button>
+    </div>
+    <div id="scanView" class="scan-grid hidden"></div>
+    <div id="scanBar" class="cap-bar hidden">
+      <button id="scanAdd" class="cap-btn" type="button">+ Add page</button>
+      <button id="scanSend" class="cap-btn primary" type="button">Send PDF</button>
+    </div>
+    <input id="capFile" type="file" accept="image/*" multiple class="hidden" />
+  </div>
+
+  <!-- PDF viewer -->
+  <div id="pdfViewer" class="cap-overlay hidden" style="background:#18181B">
+    <div class="cap-head">
+      <div id="pdfTitle" class="cap-title">PDF</div>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button id="pdfZoomOut" class="cap-btn" type="button" aria-label="Zoom out">&minus;</button>
+        <button id="pdfZoomIn" class="cap-btn" type="button" aria-label="Zoom in">+</button>
+        <a id="pdfSave" class="cap-btn" download="document.pdf">Save</a>
+        <button id="pdfClose" class="cap-btn" type="button" aria-label="Close">&#10005;</button>
+      </div>
+    </div>
+    <div id="pdfBody" class="pdf-body"><div id="pdfPages" class="pdf-pages"></div><div id="pdfMsg" class="cap-msg"></div></div>
   </div>
 
   <!-- Media Lightbox -->
@@ -6325,6 +6414,12 @@
               dl.href = m.mediaUrl;
               dl.download = m.fileName || 'attachment';
               dl.textContent = 'Save';
+              if (/\.pdf$/i.test(m.fileName || '') || (m.mimeType || '') === 'application/pdf') {
+                const ob = document.createElement('button');
+                ob.type = 'button'; ob.className = 'file-card-open'; ob.textContent = 'Open';
+                ob.onclick = (ev) => { ev.stopPropagation(); openPdfViewer(m.mediaUrl, m.fileName); };
+                card.appendChild(ob);
+              }
               card.appendChild(dl);
               mw.appendChild(card);
               if (m.caption) {
@@ -7312,6 +7407,7 @@
       window.sottoHandleBack = function () {
         const top = nav.stack[nav.stack.length - 1];
         const am = $('attachMenu');
+        if (closeTopOverlay()) return true;
         if (top && top.kind === 'lightbox') { closeMediaLightbox(); return true; }
         if (top && top.kind === 'action') { closeMsgActionMenu(); return true; }
         if (am && !am.classList.contains('hidden')) { am.classList.add('hidden'); return true; }
@@ -11553,6 +11649,343 @@
         $('attachMenu').classList.add('hidden');
         $('fileInput').click();
       };
+
+      // ---------- Camera, scan to PDF, PDF viewer ----------
+      const overlayStack = [];
+      function overlayOpened(fn) { overlayStack.push(fn); }
+      function overlayClosed(fn) { const i = overlayStack.indexOf(fn); if (i >= 0) overlayStack.splice(i, 1); }
+      function closeTopOverlay() { const fn = overlayStack[overlayStack.length - 1]; if (!fn) return false; fn(); return true; }
+
+      const cap = { mode: 'photo', stream: null, facing: 'environment', pages: [], shot: null, room: null };
+      const SCAN_MAX_DIM = 1700;
+
+      function capShow(view) {
+        for (const [id, v] of [['capCamView', 'cam'], ['capCamBar', 'cam'], ['capPrevView', 'prev'], ['capPrevBar', 'prev'], ['scanView', 'scan'], ['scanBar', 'scan']]) $(id).classList.toggle('hidden', v !== view);
+        $('capDone').classList.toggle('hidden', !(cap.mode === 'scan' && view === 'cam' && cap.pages.length));
+        $('capTitle').textContent = cap.mode === 'scan' ? (view === 'scan' ? 'Pages (' + cap.pages.length + ')' : 'Scan to PDF') : 'Camera';
+      }
+      function capStopStream() {
+        try { cap.stream?.getTracks().forEach(t => t.stop()); } catch {}
+        cap.stream = null;
+        try { $('capVideo').srcObject = null; } catch {}
+      }
+      async function capStartStream() {
+        capStopStream();
+        $('capMsg').classList.add('hidden');
+        if (!navigator.mediaDevices?.getUserMedia) { capNoCamera('The camera needs a secure connection (https).'); return; }
+        try {
+          let st;
+          try { st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: cap.facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }); }
+          catch { st = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+          if ($('capOverlay').classList.contains('hidden')) { st.getTracks().forEach(t => t.stop()); return; }
+          cap.stream = st;
+          const v = $('capVideo'); v.srcObject = st; await v.play().catch(() => {});
+        } catch (e) {
+          capNoCamera(e && e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow it in your settings, or pick from the gallery.' : 'Could not open the camera. You can pick from the gallery instead.');
+        }
+      }
+      function capNoCamera(text) { const m = $('capMsg'); m.textContent = text; m.classList.remove('hidden'); }
+      function capClose() {
+        capStopStream();
+        $('capOverlay').classList.add('hidden');
+        overlayClosed(capClose);
+        cap.pages = []; cap.shot = null;
+        const img = $('capPrevImg'); if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); img.dataset.url = ''; } img.removeAttribute('src');
+        $('scanView').replaceChildren();
+      }
+      function capOpen(mode) {
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room || guardBlocked(room)) return;
+        cap.mode = mode; cap.pages = []; cap.shot = null; cap.room = room.id;
+        $('capOverlay').classList.remove('hidden');
+        overlayOpened(capClose);
+        $('capCount').classList.add('hidden');
+        capShow('cam');
+        capStartStream();
+      }
+      function grabFrame() {
+        const v = $('capVideo');
+        if (!v.videoWidth) return null;
+        const c = document.createElement('canvas');
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0);
+        return c;
+      }
+      const canvasToBlob = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
+      function shrinkCanvas(src, maxDim) {
+        const r = Math.min(1, maxDim / Math.max(src.width, src.height));
+        if (r >= 1) return src;
+        const c = document.createElement('canvas');
+        c.width = Math.round(src.width * r); c.height = Math.round(src.height * r);
+        c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+        return c;
+      }
+      async function capShutter() {
+        const frame = grabFrame();
+        if (!frame) return showNotice('Camera is not ready yet.');
+        if (cap.mode === 'scan') {
+          cap.pages.push({ src: shrinkCanvas(frame, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
+          $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
+          $('capCount').classList.remove('hidden');
+          $('capDone').classList.remove('hidden');
+          return;
+        }
+        const blob = await canvasToBlob(shrinkCanvas(frame, 2400), 0.88);
+        if (!blob) return showNotice('Could not take the photo.');
+        cap.shot = blob;
+        const img = $('capPrevImg');
+        if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+        img.dataset.url = URL.createObjectURL(blob); img.src = img.dataset.url;
+        capShow('prev');
+      }
+      async function capFromFiles(files) {
+        for (const f of files) {
+          if (!f.type.startsWith('image/')) continue;
+          const url = URL.createObjectURL(f);
+          try {
+            const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+            const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+            c.getContext('2d').drawImage(img, 0, 0);
+            if (cap.mode === 'scan') cap.pages.push({ src: shrinkCanvas(c, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
+            else {
+              const blob = await canvasToBlob(shrinkCanvas(c, 2400), 0.88);
+              cap.shot = blob;
+              const pi = $('capPrevImg'); if (pi.dataset.url) URL.revokeObjectURL(pi.dataset.url);
+              pi.dataset.url = URL.createObjectURL(blob); pi.src = pi.dataset.url;
+              capShow('prev'); URL.revokeObjectURL(url); return;
+            }
+          } catch {} finally { URL.revokeObjectURL(url); }
+        }
+        if (cap.mode === 'scan' && cap.pages.length) { capStopStream(); renderScanReview(); }
+      }
+
+      // Page cleanup filters (done pixel by pixel so they work in every browser).
+      function renderScanPage(pg, maxDim) {
+        const sw = pg.src.width, sh = pg.src.height;
+        const rot = ((pg.rot % 360) + 360) % 360;
+        const swap = rot === 90 || rot === 270;
+        const r = Math.min(1, maxDim / Math.max(sw, sh));
+        const w = Math.max(1, Math.round((swap ? sh : sw) * r)), h = Math.max(1, Math.round((swap ? sw : sh) * r));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.translate(w / 2, h / 2); x.rotate(rot * Math.PI / 180);
+        const dw = Math.round(sw * r), dh = Math.round(sh * r);
+        x.drawImage(pg.src, -dw / 2, -dh / 2, dw, dh);
+        if (pg.filter === 'orig') return c;
+        x.setTransform(1, 0, 0, 1, 0, 0);
+        const im = x.getImageData(0, 0, w, h), d = im.data;
+        const hist = new Uint32Array(256);
+        for (let i = 0; i < d.length; i += 4) hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+        const total = w * h; let acc = 0, lo = 0, hi = 255;
+        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.02) { lo = v; break; } }
+        acc = 0;
+        for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= total * 0.12) { hi = v; break; } }
+        if (hi - lo < 30) { lo = 0; hi = 255; }
+        const k = 255 / (hi - lo);
+        if (pg.filter === 'bw') {
+          for (let i = 0; i < d.length; i += 4) {
+            let g = ((d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8);
+            g = (g - lo) * k;
+            g = g < 0 ? 0 : g > 255 ? 255 : g;
+            const t = g / 255; g = 255 * t * t * (3 - 2 * t); // soft contrast curve
+            g = g > 150 ? 255 : g < 90 ? g * 0.4 : g;
+            d[i] = d[i + 1] = d[i + 2] = g;
+          }
+        } else {
+          for (let i = 0; i < d.length; i += 4) {
+            for (let j = 0; j < 3; j++) { const v = (d[i + j] - lo) * k; d[i + j] = v < 0 ? 0 : v > 255 ? 255 : v; }
+          }
+        }
+        x.putImageData(im, 0, 0);
+        return c;
+      }
+      function renderScanReview() {
+        capShow('scan');
+        const grid = $('scanView'); grid.replaceChildren();
+        cap.pages.forEach((pg, i) => {
+          const card = document.createElement('div'); card.className = 'scan-page';
+          card.appendChild(renderScanPage(pg, 420));
+          const tools = document.createElement('div'); tools.className = 'scan-tools';
+          const add = (label, title, fn, on, dis) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); if (on) b.classList.add('on'); if (dis) b.disabled = true; b.onclick = fn; tools.appendChild(b); };
+          add('Orig', 'Original colours', () => { pg.filter = 'orig'; renderScanReview(); }, pg.filter === 'orig');
+          add('Clean', 'Clean up page', () => { pg.filter = 'enh'; renderScanReview(); }, pg.filter === 'enh');
+          add('B&W', 'Black and white', () => { pg.filter = 'bw'; renderScanReview(); }, pg.filter === 'bw');
+          add('↻', 'Rotate', () => { pg.rot = (pg.rot + 90) % 360; renderScanReview(); });
+          add('←', 'Move earlier', () => { [cap.pages[i - 1], cap.pages[i]] = [cap.pages[i], cap.pages[i - 1]]; renderScanReview(); }, false, i === 0);
+          add('→', 'Move later', () => { [cap.pages[i + 1], cap.pages[i]] = [cap.pages[i], cap.pages[i + 1]]; renderScanReview(); }, false, i === cap.pages.length - 1);
+          add('✕', 'Delete page', () => { cap.pages.splice(i, 1); if (!cap.pages.length) { capShow('cam'); capStartStream(); } else renderScanReview(); });
+          card.appendChild(tools);
+          grid.appendChild(card);
+        });
+      }
+
+      // Minimal PDF writer: one JPEG per page, page shaped like the picture.
+      async function buildPdf(canvases, quality) {
+        const enc = new TextEncoder();
+        const parts = []; let offset = 0; const xref = [];
+        const push = (u8) => { parts.push(u8); offset += u8.length; };
+        const text = (str) => push(enc.encode(str));
+        text('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+        const obj = (n, body) => { xref[n] = offset; text(n + ' 0 obj\n' + body + '\nendobj\n'); };
+        const n = canvases.length;
+        obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+        obj(2, '<</Type/Pages/Kids[' + canvases.map((_, i) => (3 + i * 3) + ' 0 R').join(' ') + ']/Count ' + n + '>>');
+        for (let i = 0; i < n; i++) {
+          const c = canvases[i];
+          const blob = await canvasToBlob(c, quality);
+          const jpg = new Uint8Array(await blob.arrayBuffer());
+          const sc = 842 / Math.max(c.width, c.height);
+          const pw = (c.width * sc).toFixed(2), ph = (c.height * sc).toFixed(2);
+          const id = 3 + i * 3;
+          obj(id, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + pw + ' ' + ph + ']/Resources<</XObject<</Im0 ' + (id + 2) + ' 0 R>>>>/Contents ' + (id + 1) + ' 0 R>>');
+          const content = 'q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q';
+          obj(id + 1, '<</Length ' + content.length + '>>\nstream\n' + content + '\nendstream');
+          xref[id + 2] = offset;
+          text(id + 2 + ' 0 obj\n<</Type/XObject/Subtype/Image/Width ' + c.width + '/Height ' + c.height + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + jpg.length + '>>\nstream\n');
+          push(jpg); text('\nendstream\nendobj\n');
+        }
+        const count = 3 + n * 3;
+        const xrefPos = offset;
+        let x = 'xref\n0 ' + count + '\n0000000000 65535 f \n';
+        for (let i = 1; i < count; i++) x += String(xref[i]).padStart(10, '0') + ' 00000 n \n';
+        text(x + 'trailer\n<</Size ' + count + '/Root 1 0 R>>\nstartxref\n' + xrefPos + '\n%%EOF\n');
+        return new Blob(parts, { type: 'application/pdf' });
+      }
+      async function scanSend() {
+        if (!cap.pages.length) return;
+        if (cap.room !== state.activeRoomId) { showNotice('Open the chat you scanned for first.'); return; }
+        $('scanSend').disabled = true; $('scanAdd').disabled = true;
+        const label = $('scanSend').textContent; $('scanSend').textContent = 'Building…';
+        try {
+          let blob = await buildPdf(cap.pages.map(p => renderScanPage(p, SCAN_MAX_DIM)), 0.8);
+          if (blob.size > 3.5 * 1024 * 1024) blob = await buildPdf(cap.pages.map(p => renderScanPage(p, 1300)), 0.65);
+          const d = new Date(), z = (v) => String(v).padStart(2, '0');
+          const file = new File([blob], `Scan_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.pdf`, { type: 'application/pdf' });
+          capClose();
+          await sendAttachment(file, 'file');
+        } catch (e) {
+          showNotice('Could not build the PDF.');
+        } finally { $('scanSend').disabled = false; $('scanAdd').disabled = false; $('scanSend').textContent = label; }
+      }
+
+      $('attachCameraBtn').onclick = () => { $('attachMenu').classList.add('hidden'); capOpen('photo'); };
+      $('attachScanBtn').onclick = () => { $('attachMenu').classList.add('hidden'); capOpen('scan'); };
+      $('capClose').onclick = () => capClose();
+      $('capShutter').onclick = () => capShutter();
+      $('capFlip').onclick = () => { cap.facing = cap.facing === 'environment' ? 'user' : 'environment'; capStartStream(); };
+      $('capGallery').onclick = () => $('capFile').click();
+      $('capFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) capFromFiles(fs); };
+      $('capDone').onclick = () => { capStopStream(); renderScanReview(); };
+      $('capRetake').onclick = () => { cap.shot = null; capShow('cam'); };
+      $('capSend').onclick = async () => {
+        if (!cap.shot) return;
+        if (cap.room !== state.activeRoomId) return showNotice('Open the chat you took the photo for first.');
+        const d = new Date(), z = (v) => String(v).padStart(2, '0');
+        const file = new File([cap.shot], `IMG_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`, { type: 'image/jpeg' });
+        capClose();
+        await sendAttachment(file, 'media');
+      };
+      $('scanAdd').onclick = () => { capShow('cam'); capStartStream(); };
+      $('scanSend').onclick = () => scanSend();
+
+      // PDF viewer (PDF.js is loaded only when the first PDF is opened).
+      let pdfLibPromise = null;
+      function loadPdfLib() {
+        if (window.pdfjsLib && window.pdfjsLib.__sottoReady) return Promise.resolve(window.pdfjsLib);
+        if (pdfLibPromise) return pdfLibPromise;
+        pdfLibPromise = new Promise((resolve, reject) => {
+          const sc = document.createElement('script');
+          sc.src = 'vendor/pdfjs/pdf.min.js';
+          sc.onload = async () => {
+            try {
+              const r = await fetch('vendor/pdfjs/pdf.worker.min.js');
+              if (!r.ok) throw new Error('worker');
+              const wb = await r.blob();
+              window.pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([wb], { type: 'text/javascript' }));
+              window.pdfjsLib.__sottoReady = true;
+              resolve(window.pdfjsLib);
+            } catch (e) { reject(e); }
+          };
+          sc.onerror = () => reject(new Error('lib'));
+          document.head.appendChild(sc);
+        }).catch((e) => { pdfLibPromise = null; throw e; });
+        return pdfLibPromise;
+      }
+      const pdfv = { doc: null, zoom: 1, token: 0, io: null };
+      function pdfClose() {
+        pdfv.token++;
+        try { pdfv.io?.disconnect(); } catch {}
+        try { pdfv.doc?.destroy(); } catch {}
+        pdfv.doc = null;
+        $('pdfViewer').classList.add('hidden');
+        $('pdfPages').replaceChildren();
+        overlayClosed(pdfClose);
+      }
+      function pdfLayout() {
+        const doc = pdfv.doc; if (!doc) return;
+        const token = ++pdfv.token;
+        try { pdfv.io?.disconnect(); } catch {}
+        const host = $('pdfPages'); host.replaceChildren();
+        const body = $('pdfBody');
+        const fitW = Math.max(200, body.clientWidth - 16);
+        const width = Math.round(fitW * pdfv.zoom);
+        pdfv.io = new IntersectionObserver((entries) => {
+          for (const en of entries) {
+            if (!en.isIntersecting) continue;
+            const el = en.target; pdfv.io.unobserve(el);
+            renderPdfPage(el, token);
+          }
+        }, { root: body, rootMargin: '600px 0px' });
+        (async () => {
+          for (let i = 1; i <= doc.numPages; i++) {
+            if (token !== pdfv.token) return;
+            const page = await doc.getPage(i);
+            if (token !== pdfv.token) return;
+            const vp = page.getViewport({ scale: 1 });
+            const el = document.createElement('div');
+            el.className = 'pdf-pg'; el.style.width = width + 'px'; el.style.height = Math.round(width * vp.height / vp.width) + 'px';
+            el._page = page; el._width = width;
+            host.appendChild(el); pdfv.io.observe(el);
+          }
+        })().catch(() => {});
+      }
+      async function renderPdfPage(el, token) {
+        try {
+          const page = el._page;
+          const base = page.getViewport({ scale: 1 });
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const vp = page.getViewport({ scale: (el._width / base.width) * dpr });
+          const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+          await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+          if (token !== pdfv.token) return;
+          el.replaceChildren(c);
+        } catch {}
+      }
+      async function openPdfViewer(url, name) {
+        $('pdfTitle').textContent = name || 'PDF';
+        $('pdfSave').href = url; $('pdfSave').download = name || 'document.pdf';
+        $('pdfPages').replaceChildren();
+        const msg = $('pdfMsg'); msg.textContent = 'Opening…'; msg.classList.remove('hidden');
+        $('pdfViewer').classList.remove('hidden');
+        overlayOpened(pdfClose);
+        pdfv.zoom = 1;
+        const token = ++pdfv.token;
+        try {
+          const lib = await loadPdfLib();
+          const buf = await (await fetch(url)).arrayBuffer();
+          if (token !== pdfv.token) return;
+          const doc = await lib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
+          if (token !== pdfv.token) { doc.destroy(); return; }
+          pdfv.doc = doc;
+          msg.classList.add('hidden');
+          pdfLayout();
+        } catch (e) {
+          msg.textContent = 'This PDF could not be opened here. Use Save to open it in another app.';
+        }
+      }
+      $('pdfClose').onclick = () => pdfClose();
+      $('pdfZoomIn').onclick = () => { pdfv.zoom = Math.min(4, pdfv.zoom * 1.25); pdfLayout(); };
+      $('pdfZoomOut').onclick = () => { pdfv.zoom = Math.max(0.5, pdfv.zoom / 1.25); pdfLayout(); };
       $('mediaInput').onchange = async (e) => {
         const f = e.target.files?.[0];
         e.target.value = '';
@@ -11574,6 +12007,7 @@
           $('attachMenu')?.classList.add('hidden');
           closeStickerPanel();
           closeMsgActionMenu();
+          closeTopOverlay();
           closeMediaLightbox();
           if (!$('modalBackdrop').classList.contains('hidden')) closeModal();
         }
