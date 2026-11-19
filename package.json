@@ -3,7 +3,7 @@
   "version": "4.0.0",
   "private": true,
   "description": "Sotto: end-to-end encrypted messaging and calling. Single-file web app (www/index.html) packaged as an Android APK with Capacitor.",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "engines": { "node": ">=20" },
   "scripts": {
     "serve": "npx --yes serve www -l 8080",

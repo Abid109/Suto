@@ -8,7 +8,7 @@
     "name": "Sotto",
     "email": "noreply@sotto.app"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
