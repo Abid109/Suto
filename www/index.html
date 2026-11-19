@@ -1438,6 +1438,9 @@
       grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
       gap: 10px;
     }
+    .call-log { align-self: center; display: inline-flex; align-items: center; gap: 8px; margin: 6px auto; padding: 6px 14px; border-radius: 999px; background: var(--surface-alt, rgba(128,128,128,.14)); color: var(--muted, inherit); font-size: 12.5px; max-width: 90%; }
+    .call-log.missed { color: var(--danger, #e5484d); }
+    .call-log-time { opacity: .65; font-size: 11px; }
     .theme-card {
       border: 1px solid var(--border);
       border-radius: 14px;
@@ -2469,6 +2472,7 @@
         if (!state.identity || msg.senderId === state.identity.userId) return;
         const s = state.settings;
         if (s.dndEnabled) return;
+        if (decMsg && decMsg.callLog && decMsg.callLog.outcome === 'answered') return;   // you were just on that call
         const roomPrefs = getRoomPrefs(room.id);
         if (roomPrefs.muted) return;
 
@@ -3147,6 +3151,9 @@
         retryAt: {},
         autoResentAt: {},
         typing: {},
+        typingRec: {},          // roomId -> userId -> true while that person is recording a voice message
+        pendingAnswer: null,    // 'Answer' tapped in the notification before the call announcement reached this app
+        seenCalls: new Set(),
         typingShown: {},
         typingActive: false,
         typingRoomId: null,
@@ -3599,6 +3606,7 @@
           let replyTo = msg.replyTo || null;
           let link = null;
           let themeChange = null;
+          let callLog = null;
           try {
             const j = JSON.parse(text);
             if (typeof j.text === 'string') text = j.text;
@@ -3611,11 +3619,18 @@
                 bg: t.id === 'custom' && typeof t.bg === 'string' && /^data:image\//.test(t.bg) && t.bg.length <= 220000 ? t.bg : ''
               };
             }
+            if (j.sys === 'call' && j.call && typeof j.call === 'object') {
+              callLog = {
+                mode: j.call.mode === 'video' ? 'video' : 'audio',
+                outcome: ['answered', 'missed', 'declined'].includes(j.call.outcome) ? j.call.outcome : 'missed',
+                secs: Math.max(0, Math.min(86400, Number(j.call.secs) || 0))
+              };
+            }
             if (j.link && typeof j.link === 'object' && /^https?:\/\//i.test(String(j.link.url || ''))) {
               link = { url: String(j.link.url).slice(0, 2000), site: String(j.link.site || '').slice(0, 60), title: String(j.link.title || '').slice(0, 140), desc: String(j.link.desc || '').slice(0, 220) };
             }
           } catch {}
-          return { ...msg, text, replyTo, link, verified, ...(themeChange ? { themeChange } : {}) };
+          return { ...msg, text, replyTo, link, verified, ...(themeChange ? { themeChange } : {}), ...(callLog ? { callLog } : {}) };
         } catch {
           return { ...msg, decryptError: 'Unable to decrypt message.' };
         }
@@ -4665,11 +4680,13 @@
         const now = Date.now();
         const ids = Object.keys(t).filter(uid => t[uid] > now);
         if (!ids.length) return '';
-        if (room.type !== 'group') return 'typing';
+        const rec = state.typingRec[roomId] || {};
+        const verb = ids.every(uid => rec[uid]) ? 'recording audio' : 'typing';
+        if (room.type !== 'group') return verb;
         const names = ids.map(uid => (room.members || []).find(u => u.id === uid)?.displayName || state.meshUsers.get(uid)?.displayName || 'Someone');
-        if (names.length === 1) return `${names[0]} is typing`;
-        if (names.length === 2) return `${names[0]} and ${names[1]} are typing`;
-        return `${names.length} people are typing`;
+        if (names.length === 1) return `${names[0]} is ${verb}`;
+        if (names.length === 2) return `${names[0]} and ${names[1]} are ${verb}`;
+        return `${names.length} people are ${verb}`;
       }
 
       function typingMarkup(label) {
@@ -4708,14 +4725,16 @@
         if (!room || !(room.memberIds || []).includes(d.userId)) return;
         markCapable(d.userId);
         if (!state.typing[d.roomId]) state.typing[d.roomId] = {};
-        if (d.typing) state.typing[d.roomId][d.userId] = Date.now() + TYPING_TTL_MS;
-        else delete state.typing[d.roomId][d.userId];
+        if (!state.typingRec[d.roomId]) state.typingRec[d.roomId] = {};
+        if (d.typing) { state.typing[d.roomId][d.userId] = Date.now() + TYPING_TTL_MS; state.typingRec[d.roomId][d.userId] = d.rec === true; }
+        else { delete state.typing[d.roomId][d.userId]; delete state.typingRec[d.roomId][d.userId]; }
         if (typingNames(d.roomId) !== (state.typingShown[d.roomId] || '')) refreshTypingUI(d.roomId);
       }
 
       function clearTypingFor(roomId, userId) {
         if (!state.typing[roomId] || !state.typing[roomId][userId]) return;
         delete state.typing[roomId][userId];
+        if (state.typingRec[roomId]) delete state.typingRec[roomId][userId];
         if (typingNames(roomId) !== (state.typingShown[roomId] || '')) refreshTypingUI(roomId);
       }
 
@@ -4734,6 +4753,23 @@
         state.typingActive = false;
         state.typingRoomId = null;
         state.typingSentAt = 0;
+        if (roomId) sendSignal({ type: 'typing:update', roomId, typing: false });
+      }
+
+      // While a voice message is being recorded the other side sees "recording audio" in place of "typing".
+      function startRecSignal() {
+        stopRecSignal();
+        if (!state.settings.shareTyping || state.transport === 'offline') return;
+        const roomId = state.activeRoomId;
+        if (!roomId || isNotesRoomId(roomId)) return;
+        state.recSignalRoom = roomId;
+        const ping = () => sendSignal({ type: 'typing:update', roomId, typing: true, rec: true });
+        ping();
+        state.recSignalTimer = setInterval(ping, TYPING_REFRESH_MS);
+      }
+      function stopRecSignal() {
+        clearInterval(state.recSignalTimer); state.recSignalTimer = null;
+        const roomId = state.recSignalRoom; state.recSignalRoom = null;
         if (roomId) sendSignal({ type: 'typing:update', roomId, typing: false });
       }
 
@@ -4870,7 +4906,7 @@
           }
           if (payload.type === 'typing:update') {
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/sig`, {
-              type: 'typing:update', roomId: payload.roomId, userId: state.identity.userId, typing: Boolean(payload.typing)
+              type: 'typing:update', roomId: payload.roomId, userId: state.identity.userId, typing: Boolean(payload.typing), rec: payload.rec === true
             }, false);
             return true;
           }
@@ -4911,6 +4947,13 @@
               call,
               caller: publicProfileOf(state.identity)
             }, false);
+            // Also kept on the relay while the call rings: a phone that was closed and only now opens (the person tapped
+            // Answer in the notification) never saw the live message above, and finds the call here instead.
+            state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/call`, {
+              type: 'call:ringing',
+              call,
+              caller: publicProfileOf(state.identity)
+            }, true);
             return true;
           }
           if (payload.type === 'call:join') {
@@ -4923,6 +4966,7 @@
           }
           if (payload.type === 'call:end' || payload.type === 'call:decline') {
             delete state.activeCalls[payload.roomId];
+            try { state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/call`, '', true); } catch {}
             state.mqtt.publish(`${MESH_PREFIX}/rooms/${payload.roomId}/sig`, {
               type: 'call:ended',
               roomId: payload.roomId,
@@ -5030,9 +5074,26 @@
           await onBigChunk(d);
         } else if (d.type === 'chunk:req') {
           await onChunkRequest(d);
-        } else if (d.type === 'call:incoming') {
+        } else if (d.type === 'call:incoming' || d.type === 'call:ringing') {
+          if (!d.call || typeof d.call.roomId !== 'string' || !okKey(d.call.roomId)) return;
           if (d.caller?.id === state.identity.userId) return;
+          if (d.type === 'call:ringing') {
+            // the copy kept on the relay: only for a call that is still ringing (clocks may differ a little)
+            const age = Date.now() - (d.call.startedAt || 0);
+            if (age > 90000 || age < -120000) return;
+          }
+          const callKey = d.call.roomId + ':' + (d.call.startedAt || 0);
+          if (state.seenCalls.has(callKey)) return;   // the live message and the kept copy are the same call
+          state.seenCalls.add(callKey);
+          if (state.seenCalls.size > 50) state.seenCalls.delete(state.seenCalls.values().next().value);
           state.activeCalls[d.call.roomId] = d.call;
+          const pa = state.pendingAnswer;
+          if (pa && pa.roomId === d.call.roomId && pa.until > Date.now() && !state.activeCall) {
+            state.pendingAnswer = null;   // Answer was already tapped in the notification: join straight away
+            renderRooms();
+            beginCall(d.call.roomId, d.call.mode, true);
+            return;
+          }
           if (!state.activeCall) {
             state.incomingCall = d;
             const r = state.rooms.find(rm => rm.id === d.call.roomId);
@@ -5049,7 +5110,7 @@
           delete state.activeCalls[d.roomId];
           natCall('cancelCall', d.roomId);
           if (state.incomingCall?.call.roomId === d.roomId) { state.incomingCall = null; $('incomingCallBox').classList.add('hidden'); }
-          if (state.activeCall?.roomId === d.roomId) endCallCleanup();
+          if (state.activeCall?.roomId === d.roomId) { state.activeCall.endedBy = d.fromUserId || ''; endCallCleanup(); }
           renderRooms();
         } else if (d.type === 'call:participant_joined' && state.activeCall?.roomId === d.roomId) {
           if (d.userId === state.identity.userId) return;
@@ -6151,6 +6212,7 @@
         }
         for (const m of msgs) {
           const own = m.senderId === state.identity.userId;
+          if (m.callLog && !m.deleted) { box.appendChild(buildCallLogEl(m, own)); continue; }
           const sender = (room.members || []).find(u => u.id === m.senderId) || state.meshUsers.get(m.senderId);
           const wrap = document.createElement('div');
           wrap.className = 'msg-wrap ' + (own ? 'own' : 'other');
@@ -6592,6 +6654,13 @@
         else if (a.action === 'open') { if (state.rooms.some(r => r.id === a.roomId)) selectRoom(a.roomId); }
         else if (a.action === 'call-accept') {
           if (state.incomingCall?.call?.roomId === a.roomId) beginCall(a.roomId, state.incomingCall.call.mode, true);
+          else if (state.activeCall?.roomId === a.roomId) { /* already in this call */ }
+          else if (state.activeCalls[a.roomId]) beginCall(a.roomId, state.activeCalls[a.roomId].mode, true);
+          else {
+            // the app was closed: the call announcement is still on its way, join the moment it arrives
+            state.pendingAnswer = { roomId: a.roomId, until: Date.now() + 60000 };
+            showNotice('Connecting to the call…');
+          }
         } else if (a.action === 'call-decline') {
           if (state.incomingCall?.call?.roomId === a.roomId) $('declineCallBtn').onclick();
         }
@@ -6847,6 +6916,7 @@
           const started = Date.now();
           rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
           rec.start(100);
+          startRecSignal();
           $('textComposer').classList.add('hidden');
           $('recComposer').classList.remove('hidden');
           $('recTimer').textContent = '0:00';
@@ -6887,6 +6957,7 @@
           // mode: 'send' | 'cancel' | 'preview' (stop and listen first, with the waveform, before sending)
           const stopRec = (mode) => {
             clearInterval(state.recInterval);
+            stopRecSignal();
             rec.onstop = async () => {
               stream.getTracks().forEach(t => t.stop());
               if (ctx) ctx.close().catch(() => {});
@@ -7048,6 +7119,7 @@
           if (!stream) stream = new MediaStream();
           if (!e.streams[0] && !stream.getTracks().includes(e.track)) stream.addTrack(e.track);
           state.remoteStreams.set(peerId, stream);
+          if (state.activeCall && !state.activeCall.connectedAt) state.activeCall.connectedAt = Date.now();
           attachRemoteAudio(peerId, stream);
           renderCallGrid();
         };
@@ -7079,7 +7151,7 @@
           state.videoEnabled = state.localStream.getVideoTracks().length > 0;
           $('toggleMicBtn').querySelector('.lbl').textContent = 'Mute';
           $('toggleCamBtn').querySelector('.lbl').textContent = state.videoEnabled ? 'Camera' : 'Cam off';
-          state.activeCall = { roomId, mode, startedAt: Date.now() };
+          state.activeCall = { roomId, mode, startedAt: Date.now(), isCaller: !isJoin, connectedAt: 0 };
           $('incomingCallBox').classList.add('hidden');
           natCall('cancelCall', roomId);
           $('callStage').classList.remove('hidden');
@@ -7096,7 +7168,43 @@
         } catch (err) { showNotice(err.message || 'Could not access microphone/camera'); }
       }
 
+      // The person who made the call leaves one line in the chat: how long it lasted, or that nobody answered.
+      async function sendCallLog(ac) {
+        try {
+          const room = state.rooms.find(r => r.id === ac.roomId);
+          if (!room || room.type !== 'dm' || localOnly(room.id) || isNotesRoom(room)) return;
+          const k = await getRoomKey(room, room.keyVersion);
+          if (!k) return;
+          const secs = ac.connectedAt ? Math.max(1, Math.round((Date.now() - ac.connectedAt) / 1000)) : 0;
+          const outcome = ac.connectedAt ? 'answered' : (ac.endedBy && ac.endedBy !== state.identity.userId ? 'declined' : 'missed');
+          const mode = ac.mode === 'video' ? 'video' : 'audio';
+          const text = `${mode === 'video' ? '🎥 Video' : '📞 Voice'} call · ${outcome === 'answered' ? fmtSec(secs) : outcome === 'declined' ? 'Declined' : 'No answer'}`;
+          const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
+          const enc = await encryptPayload(k, new TextEncoder().encode(JSON.stringify({ text, sys: 'call', call: { mode, outcome, secs } })), aad, state.identity.ecdsaPrivateKey);
+          publishMessage({ id: 'msg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16), roomId: room.id, senderId: state.identity.userId, kind: 'text', ...enc, keyVersion: room.keyVersion, createdAt: Date.now() });
+        } catch {}
+      }
+      function callLogText(cl, own) {
+        const kind = cl.mode === 'video' ? 'video' : 'voice', Kind = kind === 'video' ? 'Video' : 'Voice';
+        if (cl.outcome === 'answered') return `${Kind} call · ${fmtSec(cl.secs)}`;
+        if (cl.outcome === 'declined') return own ? `${Kind} call · Declined` : `${Kind} call · You declined`;
+        return own ? `${Kind} call · No answer` : `Missed ${kind} call`;
+      }
+      function buildCallLogEl(m, own) {
+        const el = document.createElement('div');
+        el.className = 'call-log' + (m.callLog.outcome !== 'answered' && !own ? ' missed' : '');
+        el.setAttribute('data-msg-id', m.id);
+        const ic = document.createElement('span'); ic.className = 'call-log-ic'; ic.textContent = m.callLog.mode === 'video' ? '🎥' : '📞';
+        const tx = document.createElement('span'); tx.textContent = callLogText(m.callLog, own);
+        const tm = document.createElement('span'); tm.className = 'call-log-time';
+        try { tm.textContent = new Date(m.createdAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch {}
+        el.append(ic, tx, tm);
+        return el;
+      }
+
       function endCallCleanup() {
+        const endedCall = state.activeCall;
+        if (endedCall && endedCall.isCaller) sendCallLog(endedCall);
         for (const id of [...state.peerConns.keys()]) closePeer(id);
         state.peerConns.clear(); state.remoteStreams.clear(); state.pendingIce.clear(); state.remoteCam.clear();
         for (const a of state.callAudio.values()) { try { a.pause(); } catch {} a.srcObject = null; a.remove(); }

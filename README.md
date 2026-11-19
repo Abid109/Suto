@@ -268,3 +268,9 @@ One-time setup:
 3. In this repo: Settings > Secrets and variables > Actions > New secret `RELEASES_TOKEN` = that token.
 4. Merge, wait for the next build from `main` (check that `Sotto-releases` now has the releases `latest` and `desktop-latest`), and let your phones and computers update once. Only after that make this repo private. Apps older than this change only know this repo, so they stop updating once it is private and need one manual download from `Sotto-releases`.
 5. Test builds (`test-<branch>`) stay in this repo; open them while signed in to GitHub.
+
+## Calls: chat line, answering from the notification, "recording audio"
+
+- **A line in the chat after every call.** The person who made the call leaves one line: "Voice call · 2:31" (or Video), "Missed voice call" for the other person and "No answer" for the caller, or "Declined". It is an ordinary encrypted message, so someone who was offline sees the missed call as soon as they connect. Answered calls do not raise a notification.
+- **Answer from the notification works when the app was closed.** While a call rings, the call is also kept on the relay. If you tap Answer and the app has to start first, it finds the call there and joins as soon as it is connected (before, the tap found nothing to answer).
+- **"Recording audio".** While someone records a voice message, the other side sees "recording audio" where "typing" appears (it follows the same "Share typing status" setting).
