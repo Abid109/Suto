@@ -44,7 +44,7 @@ jobs:
         run: |
           mkdir out
           cd desktop/dist
-          for f in *.exe *.AppImage *.deb *.dmg *.zip; do [ -f "$f" ] && cp "$f" ../../out/ || true; done
+          for f in *.exe *.AppImage *.deb *.dmg *.zip *.blockmap latest*.yml; do [ -f "$f" ] && cp "$f" ../../out/ || true; done
           ls -la ../../out
       - uses: actions/upload-artifact@v4
         with:

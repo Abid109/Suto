@@ -118,7 +118,16 @@
     },
     "portable": {
       "artifactName": "Sotto-Windows-Portable-${arch}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/Abid109/Suto/releases/download/desktop-latest"
+      }
+    ]
   },
-  "homepage": "https://github.com/Abid109/Suto"
+  "homepage": "https://github.com/Abid109/Suto",
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  }
 }

@@ -1,6 +1,6 @@
 // Sotto desktop shell (Windows, macOS, Linux). Loads the same single-file web app from a private secure origin
 // (sotto://app/) so crypto, camera, microphone and IndexedDB behave exactly as in the browser.
-const { app, BrowserWindow, protocol, net, shell, session, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, session, Menu, nativeTheme, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -21,6 +21,61 @@ function bounds() {
 }
 function saveBounds() {
   try { if (win && !win.isMinimized() && !win.isFullScreen()) fs.writeFileSync(path.join(app.getPath('userData'), 'window.json'), JSON.stringify({ ...win.getBounds(), max: win.isMaximized() })); } catch {}
+}
+
+
+// ───────── update prompt ─────────
+// Windows (installed .exe) and Linux (AppImage) download and install the update themselves after the person agrees.
+// Mac and the Linux .deb cannot replace themselves without paid code signing, so they are told and sent to the download page.
+const FEED = process.env.SOTTO_UPDATE_URL || 'https://github.com/Abid109/Suto/releases/download/desktop-latest';
+const PAGE = 'https://github.com/Abid109/Suto/releases/tag/desktop-latest';
+const canSelfUpdate = app.isPackaged && (process.platform === 'win32' ? !process.env.PORTABLE_EXECUTABLE_DIR : (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
+let updating = false, promptedFor = '';
+const feedFile = () => process.platform === 'win32' ? 'latest.yml' : process.platform === 'darwin' ? 'latest-mac.yml' : 'latest-linux.yml';
+const vnum = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
+const newer = (a, b) => { const x = vnum(a), y = vnum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+
+async function latestVersion() {
+  const r = await net.fetch(`${FEED}/${feedFile()}`, { headers: { 'cache-control': 'no-cache' } });
+  if (!r.ok) throw new Error('feed ' + r.status);
+  const m = (await r.text()).match(/^version:\s*['"]?([0-9][0-9.]*)['"]?\s*$/m);
+  return m ? m[1] : null;
+}
+
+async function checkForUpdate(manual) {
+  if (updating) return;
+  try {
+    const latest = await latestVersion();
+    if (!latest || !newer(latest, app.getVersion())) { if (manual) dialog.showMessageBox(win, { type: 'info', message: 'Sotto is up to date', detail: `You have version ${app.getVersion()}.` }); return; }
+    if (!manual && promptedFor === latest) return;
+    promptedFor = latest;
+    if (canSelfUpdate) {
+      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is ready (you have ${app.getVersion()}). Your messages and keys stay on this computer during the update.` });
+      if (response !== 0) return;
+      const { autoUpdater } = require('electron-updater');
+      updating = true;
+      autoUpdater.autoDownload = false; autoUpdater.autoInstallOnAppQuit = true;
+      autoUpdater.on('download-progress', (p) => { try { win && win.setProgressBar(p.percent / 100); } catch {} });
+      autoUpdater.on('error', (e) => { updating = false; try { win && win.setProgressBar(-1); } catch {} dialog.showMessageBox(win, { type: 'error', message: 'The update could not be installed', detail: String(e && e.message || e).slice(0, 300) + '\n\nYou can download it from the releases page instead.' }).then(() => shell.openExternal(PAGE)); });
+      autoUpdater.on('update-downloaded', async () => {
+        try { win && win.setProgressBar(-1); } catch {}
+        const r2 = await dialog.showMessageBox(win, { type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1, message: 'Update ready', detail: 'Restart Sotto to finish updating.' });
+        if (r2.response === 0) { saveBounds(); autoUpdater.quitAndInstall(); } else { updating = false; }
+      });
+      await autoUpdater.checkForUpdates();
+      autoUpdater.downloadUpdate().catch(() => {});
+    } else {
+      const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1, message: 'Update available', detail: `Sotto ${latest} is available (you have ${app.getVersion()}).` });
+      if (response === 0) shell.openExternal(PAGE);
+    }
+  } catch (e) {
+    if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'Could not check for updates', detail: String(e && e.message || e).slice(0, 200) });
+  }
+}
+function startUpdateChecks() {
+  const first = Number(process.env.SOTTO_UPDATE_DELAY) || 8000;
+  setTimeout(() => checkForUpdate(false), first);
+  setInterval(() => checkForUpdate(false), 6 * 3600 * 1000);
 }
 
 function createWindow() {
@@ -69,9 +124,10 @@ app.whenReady().then(() => {
       { role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }
     ]));
   } else {
-    Menu.setApplicationMenu(null);
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Sotto', submenu: [{ label: 'Check for updates', click: () => checkForUpdate(true) }, { role: 'reload' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'quit' }] }, { role: 'editMenu' }]));
   }
   createWindow();
+  startUpdateChecks();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
