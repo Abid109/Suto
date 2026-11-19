@@ -3,7 +3,6 @@ name: Build desktop apps
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', 'www/**', '.github/workflows/build-desktop.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,14 +24,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Work out the version (same number as the Android APK)
+        shell: bash
+        run: echo "BUILD_NUM=$(( $(git rev-list --count HEAD) + 20 ))" >> "$GITHUB_ENV"
       - name: Install
         working-directory: desktop
         run: npm install --no-audit --no-fund
       - name: Build ${{ matrix.name }} app
         working-directory: desktop
-        run: npm run ${{ matrix.script }} -- --publish never
+        run: npm run ${{ matrix.script }} -- --publish never -c.extraMetadata.version=4.0.${{ env.BUILD_NUM }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Keep only the installers
@@ -53,6 +56,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Version
+        run: echo "BUILD_NUM=$(( $(git rev-list --count HEAD) + 20 ))" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with: { path: files, merge-multiple: true }
       - name: Publish to the "desktop-latest" release
@@ -62,5 +69,5 @@ jobs:
         run: |
           ls -la files
           gh release delete desktop-latest --cleanup-tag --yes || true
-          gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps (Windows, Mac, Linux)" \
-            --notes "Latest desktop builds from main. Windows: .exe installer (or portable .exe). Mac: .dmg (Apple Silicon = arm64, Intel = x64). Linux: .AppImage or .deb. These are not code-signed, see the README for the one-time 'allow it' step on Windows and Mac."
+          gh release create desktop-latest files/* --target "$GITHUB_SHA" --title "Sotto desktop apps 4.0.${BUILD_NUM} (Windows, Mac, Linux)" \
+            --notes "Version 4.0.${BUILD_NUM}, the same number as the Android app (build #${BUILD_NUM}). Latest desktop builds from main. Windows: .exe installer (or portable .exe). Mac: .dmg (Apple Silicon = arm64, Intel = x64). Linux: .AppImage or .deb. These are not code-signed, see the README for the one-time 'allow it' step on Windows and Mac."

@@ -20,6 +20,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Work out the version (same number for the APK and the desktop apps)
+        run: echo "BUILD_NUM=$(( $(git rev-list --count HEAD) + 20 ))" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -80,8 +84,8 @@ jobs:
 
       - name: Sync and patch Android project
         env:
-          VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 4.0.${{ github.run_number }}
+          VERSION_CODE: ${{ env.BUILD_NUM }}
+          VERSION_NAME: 4.0.${{ env.BUILD_NUM }}
         run: |
           npx cap sync android
           node scripts/patch-android.mjs
@@ -124,7 +128,7 @@ jobs:
           if [ -n "$KEYSTORE_PATH" ]; then SIGN="Signed with the stable release key: install over the old app and your data is kept (Settings > App update does this in-app)."
           else SIGN="Debug-signed: an older install must be removed first, so back up your key first (Profile > Export key backup)."; fi
           # The in-app updater reads "Build #N" below, keep that wording.
-          NOTES="Build #${{ github.run_number }}, commit ${GITHUB_SHA::7}. Download sotto-debug.apk below and install it (allow 'install unknown apps'). $SIGN"
+          NOTES="Build #${{ env.BUILD_NUM }}, commit ${GITHUB_SHA::7}. Download sotto-debug.apk below and install it (allow 'install unknown apps'). $SIGN"
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" sotto-debug.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $FLAGS
 

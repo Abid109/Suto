@@ -59,7 +59,7 @@
           ]
         }
       ],
-      "artifactName": "Sotto-${version}-Windows-Setup-${arch}.${ext}"
+      "artifactName": "Sotto-Windows-Setup-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -85,7 +85,7 @@
           ]
         }
       ],
-      "artifactName": "Sotto-${version}-Linux-${arch}.${ext}",
+      "artifactName": "Sotto-Linux-${arch}.${ext}",
       "maintainer": "Sotto <noreply@sotto.app>"
     },
     "mac": {
@@ -110,14 +110,14 @@
           ]
         }
       ],
-      "artifactName": "Sotto-${version}-Mac-${arch}.${ext}",
+      "artifactName": "Sotto-Mac-${arch}.${ext}",
       "extendInfo": {
         "NSCameraUsageDescription": "Sotto uses the camera for video calls and for scanning QR codes.",
         "NSMicrophoneUsageDescription": "Sotto uses the microphone for calls and voice messages."
       }
     },
     "portable": {
-      "artifactName": "Sotto-${version}-Windows-Portable-${arch}.${ext}"
+      "artifactName": "Sotto-Windows-Portable-${arch}.${ext}"
     }
   },
   "homepage": "https://github.com/Abid109/Suto"
