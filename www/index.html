@@ -4768,6 +4768,7 @@
       }
       state.outbox = loadOutbox();
       state.stashed = new Set();
+      state.stashedRooms = new Set();
       function stashForOffline(m) {
         try {
           const room = state.rooms.find(r => r.id === m.roomId);
@@ -4780,6 +4781,30 @@
           }
           state.stashed.add(m.id);
         } catch {}
+      }
+      // A brand-new chat (or someone newly added to a group) is also kept on the relay for people who are offline right now.
+      // Without this their phone never learns the chat exists, so the first message could not be opened until both were online.
+      function stashRoomForOffline(room, userIds) {
+        try {
+          if (!room || !state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN) return;
+          const pkt = { type: 'room:updated', room };
+          if (JSON.stringify(pkt).length > MAILBOX_MAX_CHARS) return;
+          for (const uid of userIds || []) {
+            if (!uid || uid === state.identity.userId) continue;
+            state.mqtt.publish(mailboxTopic(uid, 'room_' + room.id), pkt, true);
+          }
+        } catch {}
+      }
+      state.pendingMail = {};   // roomId -> mailbox messages that arrived before their chat did
+      async function drainPendingMail(roomId) {
+        const list = state.pendingMail[roomId]; if (!list) return;
+        delete state.pendingMail[roomId];
+        for (const item of list) {
+          try {
+            await handleRelayEvent(item.obj);
+            if (state.seenMsgIds.has(item.obj.message.id)) clearMailboxEntry(state.identity.userId, item.obj.message.id);
+          } catch {}
+        }
       }
       function clearMailboxEntry(uid, msgId) {
         try { if (state.mqtt?.ws?.readyState === WebSocket.OPEN) state.mqtt.publish(mailboxTopic(uid, msgId), '', true); } catch {}
@@ -4799,6 +4824,11 @@
         if (!state.outbox.length || state.transport !== 'mqtt' || state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
         const store = loadLocalStore();
         const keep = [];
+        // a chat created while we had no connection never reached the other person: put it in their mailbox now
+        for (const rid of new Set(state.outbox.map(o => o.roomId))) {
+          const r = state.rooms.find(x => x.id === rid);
+          if (r && r.type === 'dm' && !state.stashedRooms.has(rid)) { state.stashedRooms.add(rid); stashRoomForOffline(r, r.memberIds); }
+        }
         for (const o of state.outbox) {
           const m = (state.rawMessages[o.roomId] || store.messages[o.roomId] || []).find(x => x.id === o.id);
           if (!m || m.deleted) continue;
@@ -9936,6 +9966,7 @@
               state.mqtt.publish(`${MESH_PREFIX}/inbox/${mid}`, { type: 'room:updated', room: updatedRoom }, false);
             }
           }
+          stashRoomForOffline(updatedRoom, updatedRoom.memberIds);
         } else {
           try { localBus?.postMessage({ type: 'room:updated', room: updatedRoom }); } catch {}
         }
@@ -10069,6 +10100,7 @@
               state.mqtt.publish(`${MESH_PREFIX}/inbox/${m.id}`, { type: 'room:updated', room }, false);
             }
           }
+          stashRoomForOffline(room, members.map(m => m.id));
         } else {
           try { localBus?.postMessage({ type: 'room:updated', room }); } catch {}
         }
@@ -10439,7 +10471,20 @@
                 try { client.publish(topic, '', true); } catch {}
                 return;
               }
+              if (obj && obj.type === 'room:updated' && obj.room) {
+                const have = state.rooms.find(r => r.id === obj.room.id);
+                if (!have || (obj.room.updatedAt || 0) >= (have.updatedAt || 0)) await upsertRoom(obj.room);
+                try { client.publish(topic, '', true); } catch {}
+                await drainPendingMail(obj.room.id);
+                return;
+              }
               if (obj && obj.type === 'message:new' && obj.message) {
+                if (!state.rooms.some(r => r.id === obj.message.roomId)) {
+                  // the chat itself is still on its way from the mailbox: hold the message until it arrives
+                  const list = state.pendingMail[obj.message.roomId] || (state.pendingMail[obj.message.roomId] = []);
+                  if (!list.some(x => x.obj.message.id === obj.message.id)) list.push({ obj });
+                  return;
+                }
                 await handleRelayEvent(obj);
                 if (state.seenMsgIds.has(obj.message.id)) clearMailboxEntry(state.identity.userId, obj.message.id);
               }
