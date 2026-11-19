@@ -156,7 +156,7 @@ Choose Off, 10 seconds, 1 hour or 24 hours per chat (chat info > Appearance) or 
 
 ## Link a new phone with a QR code
 
-On a signed-in phone open Settings > Link a new device (phone lock) and show the orange QR. On the new phone choose "Link from another phone (scan QR)" and scan it; both phones show the same 4-digit check code and the main phone confirms (phone lock again). The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
+On the new phone choose "Link from another phone (show QR)" on the sign-in screen: it shows an orange QR. On the signed-in phone open Settings > Link a new device (phone lock) and scan it; both phones show the same 4-digit check code and the main phone confirms (phone lock again). The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
 
 ## Voice speed
 
@@ -173,7 +173,7 @@ The speed button on a voice message cycles 1x, 1.5x, 2x, applies instantly and i
 
 ## Contact QR vs device-link QR
 - **Contact QR** (QR button / Profile > Contact QR): "My QR Code" and "Scan QR Code" tabs, for adding friends. It refuses device-link codes.
-- **Device-link QR** is a separate, orange code with its own scanner. The main phone shows it in **Settings > Link a new device**; the new phone scans it from the sign-in screen ("Link from another phone").
+- **Device-link QR** is a separate, orange code with its own scanner. The **new phone shows** it on the sign-in screen ("Link from another phone"); the **main phone scans** it in **Settings > Link a new device**.
 - **Settings > Link a new device is protected by the phone lock** (PIN / pattern / password / fingerprint), and linking a phone asks for the lock again. Profile itself opens normally. If the phone has no screen lock set, the app shows a tip and opens normally.
 
 ## Push notifications when the app is closed (Firebase + Supabase)
