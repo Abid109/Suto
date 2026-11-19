@@ -2314,7 +2314,17 @@
         return state.chatThemes[roomId] || {};
       }
 
+      // Ids that arrive from other people are used as object keys. Names such as __proto__ would change every object in the
+      // app, so they are refused wherever an incoming id becomes a key.
+      const isBadKey = (k) => typeof k !== 'string' || k === '__proto__' || k === 'constructor' || k === 'prototype';
+      const okKey = (...ks) => ks.every(k => !isBadKey(k));
+      // Only a real image (data URL) may be used as a chat background. A theme message from another person can carry any
+      // text, so anything else, such as quote characters meant to break out of the style, is dropped.
+      function safeBgUrl(v) {
+        return typeof v === 'string' && v.length <= 8000000 && /^data:image\/[a-z0-9.+-]{2,20};base64,[A-Za-z0-9+/=]+$/i.test(v) ? v : '';
+      }
       function setRoomPrefs(roomId, patch) {
+        if (patch && 'customBg' in patch) patch = { ...patch, customBg: safeBgUrl(patch.customBg) };
         const next = { ...state.chatThemes, [roomId]: { ...(state.chatThemes[roomId] || {}), ...patch } };
         saveChatThemes(next);
         applyChatThemeForActiveRoom();
@@ -2394,7 +2404,7 @@
         if (!list) return;
         const prefs = state.activeRoomId ? getRoomPrefs(state.activeRoomId) : {};
         const themeId = prefs.theme || state.settings.defaultChatTheme || 'default';
-        const customBg = prefs.customBg !== undefined ? prefs.customBg : (themeId === 'custom' ? state.settings.defaultCustomBg : '');
+        const customBg = safeBgUrl(prefs.customBg !== undefined ? prefs.customBg : (themeId === 'custom' ? state.settings.defaultCustomBg : ''));
         const isDark = document.documentElement.classList.contains('dark');
 
         list.setAttribute('data-chat-theme', themeId);
@@ -2508,10 +2518,7 @@
           const n = normalizeServerUrl(u);
           if (n && !list.includes(n)) list.push(n);
         };
-        try {
-          const qp = new URLSearchParams(location.search).get('server');
-          if (qp) add(qp);
-        } catch {}
+        // (a "?server=" link parameter used to be accepted here; a link must not be able to redirect the app to another server)
         const saved = safeStorage.get(SERVER_URL_KEY);
         if (saved) add(saved);
         if (isHttpOrigin(location.origin)) {
@@ -4211,7 +4218,7 @@
             const k = await getRoomKey(room, room.keyVersion);
             if (!k) return;
             const id = p.theme || state.settings.defaultChatTheme || 'default';
-            const bg = id === 'custom' ? (p.customBg || state.settings.defaultCustomBg || '') : '';
+            const bg = id === 'custom' ? safeBgUrl(p.customBg || state.settings.defaultCustomBg || '') : '';
             const theme = { id, tint: p.bubbleTint || 'default', ...(bg && bg.length <= 220000 ? { bg } : {}) };
             const text = `🎨 ${state.identity.displayName || state.identity.handle} changed the chat theme`;
             const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
@@ -4425,7 +4432,7 @@
       }
       function receiptLevel(msgId, userId) { return state.receipts[msgId]?.[userId] || 0; }
       function recordReceipt(msgId, userId, level) {
-        if (!msgId || !userId || !(level > 0)) return false;
+        if (!msgId || !userId || !(level > 0) || msgId === '__proto__' || userId === '__proto__' || !okKey(msgId, userId)) return false;
         const rec = state.receipts[msgId] || (state.receipts[msgId] = {});
         if ((rec[userId] || 0) >= level) return false;
         rec[userId] = level >= 2 ? 2 : 1;
@@ -4696,7 +4703,7 @@
       }
 
       function applyIncomingTyping(d) {
-        if (!d || !d.roomId || !d.userId || d.userId === state.identity.userId) return;
+        if (!d || !d.roomId || !d.userId || d.userId === state.identity.userId || !okKey(d.roomId, d.userId)) return;
         const room = state.rooms.find(r => r.id === d.roomId);
         if (!room || !(room.memberIds || []).includes(d.userId)) return;
         markCapable(d.userId);
@@ -4878,7 +4885,7 @@
           }
           if (payload.type === 'room:key_deliver') {
             const room = state.rooms.find(r => r.id === payload.roomId);
-            if (room) {
+            if (room && okKey(payload.targetUserId) && okKey(String(payload.keyVersion || room.keyVersion))) {
               const ver = String(payload.keyVersion || room.keyVersion);
               if (!room.wrappedKeys[ver]) room.wrappedKeys[ver] = {};
               room.wrappedKeys[ver][payload.targetUserId] = payload.wrappedKeyEntry;
@@ -5438,7 +5445,7 @@
         };
       })();
       const bigUrls = new Map();       // msgId -> blob: URL of a finished file
-      const bigRecv = {};              // msgId -> { n, got:Set, last, tries, busy }
+      const bigRecv = Object.create(null);              // msgId -> { n, got:Set, last, tries, busy }
       const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       const bigAad = (roomId, senderId, keyVersion, msgId, i, n) => `${roomId}:${senderId}:${keyVersion}:${msgId}:${i}:${n}`;
       let bigRR = 0;
@@ -5516,7 +5523,7 @@
       }
       // Receiver: store one piece, then join the file when every piece is here.
       async function onBigChunk(d) {
-        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > MAX_CHUNKS || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext) return;
+        if (!d || !d.msgId || !d.roomId || !Number.isInteger(d.i) || !Number.isInteger(d.n) || d.n < 1 || d.n > MAX_CHUNKS || d.i < 0 || d.i >= d.n || !d.iv || !d.ciphertext || !okKey(d.msgId, d.roomId)) return;
         if (d.senderId === state.identity.userId) return;
         if (!state.rooms.some(r => r.id === d.roomId)) return;
         if (isBlocked(d.senderId)) return;
@@ -5529,6 +5536,7 @@
         if (rec.got.size >= rec.n) assembleBig(d.msgId);
       }
       async function assembleBig(msgId) {
+        if (!okKey(msgId)) return;
         const rec = bigRecv[msgId];
         if (!rec || rec.busy || rec.done) return;
         let room = null, raw = null;
@@ -5564,6 +5572,7 @@
       // Receiver side of the manifest: count what is already on disk, then ask the sender for the rest.
       async function startBigRecovery(dec) {
         const id = dec.id;
+        if (!okKey(id)) return;
         if (!Number.isInteger(dec.chunks) || dec.chunks < 1 || dec.chunks > MAX_CHUNKS) return;
         let rec = bigRecv[id];
         if (!rec) {
@@ -5681,12 +5690,14 @@
       }
 
       function mergeRoomReactions(roomId, incomingMap) {
-        if (!roomId || !incomingMap) return;
+        if (!roomId || !incomingMap || !okKey(roomId)) return;
         const store = loadLocalStore();
         if (!store.reactions[roomId]) store.reactions[roomId] = {};
         for (const [mid, emoMap] of Object.entries(incomingMap)) {
+          if (!okKey(mid)) continue;
           if (!store.reactions[roomId][mid]) store.reactions[roomId][mid] = {};
           for (const [emo, uids] of Object.entries(emoMap || {})) {
+            if (!okKey(emo)) continue;
             const set = new Set([...(store.reactions[roomId][mid][emo] || []), ...(uids || [])]);
             if (set.size > 0) store.reactions[roomId][mid][emo] = Array.from(set);
           }
@@ -5697,7 +5708,7 @@
       }
 
       function applyIncomingReaction(d) {
-        if (!d || !d.roomId || !d.msgId || !d.emoji || !d.userId) return;
+        if (!d || !d.roomId || !d.msgId || !d.emoji || !d.userId || !okKey(d.roomId, d.msgId, d.emoji)) return;
         const store = loadLocalStore();
         if (!store.reactions[d.roomId]) store.reactions[d.roomId] = {};
         if (!store.reactions[d.roomId][d.msgId]) store.reactions[d.roomId][d.msgId] = {};
@@ -5727,7 +5738,7 @@
       }
 
       function applyIncomingDelete(d) {
-        if (!d || !d.roomId || !d.msgId) return;
+        if (!d || !d.roomId || !d.msgId || !okKey(d.roomId, d.msgId)) return;
         const scope = d.scope === 'me' ? 'me' : 'everyone';
         const store = loadLocalStore();
         if (!store.deletedIds[d.roomId]) store.deletedIds[d.roomId] = {};
@@ -6614,13 +6625,21 @@
       // nothing is sent anywhere. A push carries no message text, only "message"/"call" and the chat id.
       const PUSH_ENDPOINT = 'https://zsawszdeeazvsresjdmq.supabase.co/functions/v1/push';
       const PUSH_REG_KEY = 'sotto_push_reg_v1';
+      // Remembers "this token was already registered" without keeping the token itself in storage.
+      function pushMark(userId, token) {
+        const str = userId + '|' + token; let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return 'm1:' + (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36) + ':' + str.length;
+      }
       let pushRegBusy = false;
       const pushPost = (body) => fetch(PUSH_ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
       async function pushRegisterIfNeeded() {
         if (!PUSH_ENDPOINT || pushRegBusy || !state.identity || !nat() || !nat().fcmToken) return;
         const token = natCall('fcmToken');
         if (!token) return;
-        const mark = state.identity.userId + '|' + token;
+        const mark = pushMark(state.identity.userId, token);
         let done = ''; try { done = localStorage.getItem(PUSH_REG_KEY) || ''; } catch {}
         if (done === mark) return;
         pushRegBusy = true;
@@ -7559,13 +7578,19 @@
             const customCard = document.createElement('button');
             customCard.type = 'button';
             customCard.className = 'theme-card' + (activeTheme === 'custom' ? ' active' : '');
-            customCard.innerHTML = `
-              <div class="theme-preview" style="background-image:url('${activeBg}');background-size:cover;background-position:center">
-                <div class="theme-mini-b1"></div>
-                <div class="theme-mini-b2"></div>
-              </div>
-              <div class="theme-name">Custom Upload</div>
-            `;
+            const cPrev = document.createElement('div');
+            cPrev.className = 'theme-preview';
+            const okBg = safeBgUrl(activeBg);
+            if (okBg) cPrev.style.backgroundImage = 'url("' + okBg + '")';
+            cPrev.style.backgroundSize = 'cover';
+            cPrev.style.backgroundPosition = 'center';
+            const cb1 = document.createElement('div'); cb1.className = 'theme-mini-b1';
+            const cb2 = document.createElement('div'); cb2.className = 'theme-mini-b2';
+            cPrev.append(cb1, cb2);
+            const cName = document.createElement('div');
+            cName.className = 'theme-name';
+            cName.textContent = 'Custom Upload';
+            customCard.append(cPrev, cName);
             customCard.onclick = () => {
               grid.querySelectorAll('.theme-card').forEach(c => c.classList.remove('active'));
               customCard.classList.add('active');
@@ -7699,7 +7724,7 @@
             } else {
               sInfo.innerHTML = `
                 <div style="font-size:16px;font-weight:700">${escapeHtml(title)}</div>
-                <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px">${(room.memberIds || []).length} participants · Key Epoch v${room.keyVersion}</div>
+                <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px">${Number((room.memberIds || []).length) || 0} participants · Key Epoch v${escapeHtml(room.keyVersion)}</div>
                 <div style="font-size:12px;color:var(--muted);margin-top:6px">Invite code: <span class="mono">${escapeHtml(room.inviteCode)}</span></div>
               `;
             }
