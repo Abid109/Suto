@@ -81,7 +81,12 @@ MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for t
 
 ## License
 
-MIT
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may use, study, change and share Sotto, but anyone who distributes a modified version, **or runs one as a network service (for example a modified web version)**, must publish their full source code under the same license.
+
+## Automatic checks
+
+- **Dependabot** (`.github/dependabot.yml`) opens a pull request each week for newer versions of the npm packages (app and desktop) and of the GitHub Actions used by the build. Major upgrades of Capacitor and Electron are skipped on purpose (they can break the Android and desktop apps); security fixes are still proposed for them.
+- **CodeQL** (`.github/workflows/codeql.yml`) scans the app code (including the JavaScript inside `www/index.html`) and the workflow files for security problems on every push to `main`, on every pull request and once a week. Results appear under the repository's **Security > Code scanning** tab.
 
 ## Voice and video calls
 
