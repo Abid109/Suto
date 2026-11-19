@@ -7244,6 +7244,8 @@
       let lastLockOk = 0;
       const lockWait = {};
       window.__sottoAuthRes = (id, ok) => { const f = lockWait[id]; if (f) { delete lockWait[id]; f(Boolean(ok)); } };
+      // The plain website/PWA can join an account (scan a link code on the sign-in screen) but cannot hand its account out.
+      const isBrowserOnly = () => !(window.SottoAndroid || window.SottoAuth || window.Capacitor?.isNativePlatform?.() || window.sottoDesktop);
       function requirePhoneLock(reason, force = false) {
         return new Promise((resolve) => {
           const b = window.SottoAuth;
@@ -8144,7 +8146,7 @@
               panel.appendChild(buildUpdatePanel());
               return;
             }
-            if (activeTab === 'devices') {
+            if (activeTab === 'devices' && !isBrowserOnly()) {
               panel.appendChild(buildDeviceLinkPanel());
               return;
             }
@@ -8582,10 +8584,10 @@
                 navRow('chat', 'Chats', go('chats')),
                 navRow('bell', 'Notifications', go('notifications')),
                 navRow('shield', 'Privacy & security', go('privacy')),
-                navRow('qr', 'Link a new device', async () => {
+                ...(isBrowserOnly() ? [] : [navRow('qr', 'Link a new device', async () => {
                   if (await requirePhoneLock('Unlock device linking')) go('devices')();
                   else showNotice('Device linking stays locked.');
-                })
+                })])
               ));
 
               content.append(sectionLabel('About'));
@@ -9273,6 +9275,7 @@
       // Main phone: Settings > Link a new device. Shows the orange QR and waits for the new phone.
       async function openLinkShowModal() {
         if (!state.identity) return;
+        if (isBrowserOnly()) return showNotice('The website cannot share an account. Use the Android or desktop app to link a new device.');
         let mesh = null, offer = null, timer = null, tick = null, done = false, hello = null;
         const stop = () => { done = true; clearTimeout(timer); clearInterval(tick); try { mesh?.publish(linkTopic(offer.sessionId), '', true); } catch {} try { mesh?.close(); } catch {} mesh = null; };
         openModal('Link a new phone', 'Show this orange code to the new phone', (body) => {
