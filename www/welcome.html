@@ -299,7 +299,7 @@
 (function () {
   // "Continue on web" remembers the choice, so the website opens the app directly next time.
   document.querySelectorAll('.webgo').forEach(function (a) {
-    a.addEventListener('click', function () { try { localStorage.setItem('sotto_web_entered', '1'); } catch (e) {} });
+    a.addEventListener('click', function () { try { localStorage.setItem('sotto_web_entered', '1'); localStorage.setItem('sotto_last_seen', String(Date.now())); } catch (e) {} });
   });
   // Highlight the download that fits this device.
   var ua = navigator.userAgent || '', p = navigator.platform || '', os = 'web';
