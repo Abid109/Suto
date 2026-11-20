@@ -80,6 +80,18 @@ Deno.serve(async (req) => {
     return error ? json({ error: 'db' }, 500) : json({ ok: true });
   }
 
+  if (b.op === 'unregister') {
+    // "Delete account": the phone asks to forget its token. Signed with the same identity key as register.
+    const userId = clean(b.userId, 64), ts = Number(b.ts);
+    if (!/^usr_[A-Za-z0-9]{8,32}$/.test(userId) || !b.pub?.x || !b.pub?.y) return json({ error: 'bad request' }, 400);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60_000) return json({ error: 'stale' }, 400);
+    const { data: row } = await db.from('push_tokens').select('pub').eq('user_id', userId).maybeSingle();
+    if (!row) return json({ ok: true });
+    if (!sameKey(row.pub, b.pub) || !(await verify(b.pub, `unreg|${userId}|${ts}`, clean(b.sig, 200)))) return json({ error: 'bad signature' }, 403);
+    const { error } = await db.from('push_tokens').delete().eq('user_id', userId);
+    return error ? json({ error: 'db' }, 500) : json({ ok: true });
+  }
+
   if (b.op === 'send') {
     const kind = b.kind === 'call' ? 'call' : 'message';
     const to = (Array.isArray(b.to) ? b.to : []).map((x: unknown) => clean(x, 64)).filter((x: string) => /^usr_/.test(x)).slice(0, MAX_TARGETS);

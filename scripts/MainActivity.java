@@ -447,6 +447,9 @@ public class MainActivity extends BridgeActivity {
     public void clearRoom(String room) { SottoNotifier.clearRoom(MainActivity.this, room); }
 
     @JavascriptInterface
+    public void wipeAll() { SottoNotifier.wipeAll(MainActivity.this); }
+
+    @JavascriptInterface
     public boolean isForeground() { return foreground; }
 
     @JavascriptInterface
