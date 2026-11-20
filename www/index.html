@@ -1031,6 +1031,15 @@
     .cap-shutter:active { background: #FAFAFA; }
     .cap-count { position: absolute; top: 10px; right: 12px; background: rgba(0,0,0,0.6); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
     .cap-msg { padding: 24px; text-align: center; font-size: 14px; opacity: .85; }
+    .pe-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px; background: rgba(0,0,0,0.5); flex-shrink: 0; min-height: 52px; }
+    .pe-opts input[type=range] { flex: 1; min-width: 120px; }
+    .pe-opts input[type=text] { flex: 1; min-width: 120px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.1); color: #FAFAFA; font-size: 14px; }
+    .cap-btn.on { background: #FAFAFA; color: #09090B; border-color: #FAFAFA; }
+    .pe-sheet { position: absolute; inset: 0; z-index: 5; background: rgba(9,9,11,0.96); display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow-y: auto; }
+    .pe-pad { width: 100%; aspect-ratio: 2 / 1; background: #fff; border-radius: 12px; touch-action: none; display: block; }
+    .pe-chip { height: 44px; min-width: 70px; padding: 4px 8px; background: #fff; border-radius: 8px; border: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; position: relative; cursor: pointer; }
+    .pe-chip img { max-height: 34px; max-width: 110px; }
+    .pe-chip b { position: absolute; top: -8px; right: -8px; width: 20px; height: 20px; border-radius: 50%; background: #EF4444; color: #fff; font-size: 11px; line-height: 20px; text-align: center; }
     .scan-grid { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; align-content: start; }
     .scan-page { background: #18181B; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
     .scan-page canvas { width: 100%; height: auto; border-radius: 4px; background: #fff; display: block; }
@@ -2111,11 +2120,31 @@
     </div>
     <div id="scanView" class="scan-grid hidden"></div>
     <div id="scanBar" class="cap-bar hidden">
-      <button id="scanAdd" class="cap-btn" type="button">+ Add page</button>
+      <button id="scanAdd" class="cap-btn" type="button">+ Page</button>
+      <select id="scanSize" class="cap-btn" aria-label="Page size"><option value="fit">Fit page</option><option value="a4">A4</option><option value="letter">Letter</option></select>
+      <select id="scanQual" class="cap-btn" aria-label="Quality"><option value="high">High quality</option><option value="medium" selected>Medium</option><option value="small">Small file</option></select>
       <button id="scanSend" class="cap-btn primary" type="button">Send PDF</button>
     </div>
     <input id="capFile" type="file" accept="image/*" multiple class="hidden" />
     <input id="capNativeFile" type="file" accept="image/*" capture="environment" class="hidden" />
+  </div>
+
+  <!-- Page editor (crop, sign, text) -->
+  <div id="pgEdit" class="cap-overlay hidden" style="z-index:95">
+    <div class="cap-head">
+      <button id="peCancel" class="cap-btn" type="button" aria-label="Cancel">&#10005;</button>
+      <div id="peTitle" class="cap-title">Edit page</div>
+      <button id="peDone" class="cap-btn primary" type="button">Done</button>
+    </div>
+    <div id="peStage" class="cap-stage" style="touch-action:none"><canvas id="peCanvas" style="max-width:100%;max-height:100%;touch-action:none"></canvas></div>
+    <div id="peOpts" class="pe-opts"></div>
+    <div id="peTabs" class="cap-bar" style="padding-top:8px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px))">
+      <button class="cap-btn" type="button" data-m="crop">Crop</button>
+      <button class="cap-btn" type="button" data-m="sign">Sign</button>
+      <button class="cap-btn" type="button" data-m="text">Text</button>
+      <button class="cap-btn" type="button" data-m="look">Look</button>
+    </div>
+    <div id="peSheet" class="pe-sheet hidden"></div>
   </div>
 
   <!-- PDF viewer -->
@@ -11855,14 +11884,19 @@
       // Returns [TL, TR, BR, BL] with coordinates 0..1, or null when no page-like shape is found.
       function detectDoc(source, sw, sh) {
         if (!sw || !sh) return null;
-        const W = 120, H = Math.max(8, Math.round(W * sh / sw));
+        const W = 200, H = Math.max(8, Math.round(W * sh / sw));
         if (!autoScan.work) autoScan.work = document.createElement('canvas');
         const c = autoScan.work; c.width = W; c.height = H;
         const x = c.getContext('2d', { willReadFrequently: true });
         x.drawImage(source, 0, 0, W, H);
         const d = x.getImageData(0, 0, W, H).data, n = W * H;
-        const g = new Uint8Array(n), hist = new Uint32Array(256);
-        for (let i = 0; i < n; i++) { const v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; g[i] = v; hist[v]++; }
+        const g0 = new Uint8Array(n), g = new Uint8Array(n), hist = new Uint32Array(256);
+        for (let i = 0; i < n; i++) g0[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
+        for (let y = 0; y < H; y++) for (let x2 = 0; x2 < W; x2++) { // 3x3 blur: text and paper grain should not break the page apart
+          let acc = 0, cnt = 0;
+          for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= H) continue; for (let dx = -1; dx <= 1; dx++) { const xx = x2 + dx; if (xx < 0 || xx >= W) continue; acc += g0[yy * W + xx]; cnt++; } }
+          const v = (acc / cnt) | 0; g[y * W + x2] = v; hist[v]++;
+        }
         let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
         let wB = 0, sB = 0, best = 0, thr = 128;
         for (let t = 0; t < 256; t++) {
@@ -11951,9 +11985,13 @@
         x.beginPath(); q.forEach((p, i) => { const px = p[0] * cv.width, py = p[1] * cv.height; i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.closePath(); x.fill(); x.stroke();
       }
       function autoStop() { clearInterval(autoScan.timer); autoScan.timer = null; autoScan.last = null; autoScan.stable = 0; autoDrawQuad(null); }
+      // A page keeps the full original picture (orig) and the crop corners (quad), so the crop can always be adjusted later.
+      function makePage(frame, q) {
+        const orig = shrinkCanvas(frame, 2200);
+        return { orig, quad: q || null, src: q ? warpQuad(orig, q) : orig, rot: 0, filter: 'enh', marks: [] };
+      }
       function autoCapturePage(frame, q) {
-        const page = q ? warpQuad(frame, q) : shrinkCanvas(frame, SCAN_MAX_DIM);
-        cap.pages.push({ src: page, rot: 0, filter: 'enh' });
+        cap.pages.push(makePage(frame, q));
         $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
         $('capCount').classList.remove('hidden'); $('capDone').classList.remove('hidden');
       }
@@ -11993,7 +12031,7 @@
         if (!frame) return showNotice('Camera is not ready yet. Wait a second, or tap Flip.');
         if (cap.mode === 'scan') {
           if (autoScan.on) { let q = autoScan.last; try { q = detectDoc(frame, frame.width, frame.height) || q; } catch {} autoCapturePage(frame, q); return; }
-          cap.pages.push({ src: shrinkCanvas(frame, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
+          cap.pages.push(makePage(frame, null));
           $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
           $('capCount').classList.remove('hidden');
           $('capDone').classList.remove('hidden');
@@ -12015,7 +12053,7 @@
             const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
             const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
             c.getContext('2d').drawImage(img, 0, 0);
-            if (cap.mode === 'scan') { let q = null; if (autoScan.on) { try { q = detectDoc(c, c.width, c.height); } catch {} } cap.pages.push({ src: q ? warpQuad(c, q) : shrinkCanvas(c, SCAN_MAX_DIM), rot: 0, filter: 'enh' }); }
+            if (cap.mode === 'scan') { let q = null; if (autoScan.on) { try { q = detectDoc(c, c.width, c.height); } catch {} } cap.pages.push(makePage(c, q)); }
             else {
               const blob = await canvasToBlob(shrinkCanvas(c, 2400), 0.88);
               cap.shot = blob;
@@ -12029,7 +12067,7 @@
       }
 
       // Page cleanup filters (done pixel by pixel so they work in every browser).
-      function renderScanPage(pg, maxDim) {
+      function renderScanBase(pg, maxDim) {
         const sw = pg.src.width, sh = pg.src.height;
         const rot = ((pg.rot % 360) + 360) % 360;
         const swap = rot === 90 || rot === 270;
@@ -12068,18 +12106,223 @@
         x.putImageData(im, 0, 0);
         return c;
       }
+      function drawMarks(x, W, H, marks, selIdx) {
+        marks.forEach((m, i) => {
+          const mw = m.w * W, mh = mw * (m.c.height / m.c.width);
+          x.save(); x.translate(m.cx * W, m.cy * H); x.rotate(m.rot || 0);
+          x.drawImage(m.c, -mw / 2, -mh / 2, mw, mh);
+          if (i === selIdx) { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = '#2563EB'; x.strokeRect(-mw / 2 - 4, -mh / 2 - 4, mw + 8, mh + 8); }
+          x.restore();
+        });
+      }
+      function renderScanPage(pg, maxDim, selIdx) {
+        const c = renderScanBase(pg, maxDim);
+        if (pg.marks && pg.marks.length) drawMarks(c.getContext('2d'), c.width, c.height, pg.marks, selIdx);
+        return c;
+      }
+      function pageDims(pg) { const sw = pg.src.width, sh = pg.src.height, swap = ((pg.rot % 360) + 360) % 360 % 180 !== 0; return [swap ? sh : sw, swap ? sw : sh]; }
+      function rotatePage(pg) {
+        const [w, h] = pageDims(pg);
+        for (const m of pg.marks || []) { const cx = m.cx, cy = m.cy; m.cx = 1 - cy; m.cy = cx; m.w = m.w * w / h; m.rot = (m.rot || 0) + Math.PI / 2; }
+        pg.rot = (pg.rot + 90) % 360;
+      }
+
+      // ---- Page editor: crop corners, signature, text, filters ----
+      const SIG_KEY = 'sotto_signatures_v1';
+      const loadSigs = () => { try { const a = JSON.parse(localStorage.getItem(SIG_KEY) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.startsWith('data:image/png')) : []; } catch { return []; } };
+      const saveSigs = (a) => { try { localStorage.setItem(SIG_KEY, JSON.stringify(a.slice(0, 6))); } catch {} };
+      const pe = { pg: null, mode: 'crop', q: null, base: null, sel: -1, drag: null, onDone: null };
+      function peDisplayCanvas() {
+        const cv = $('peCanvas');
+        if (pe.mode === 'crop') {
+          const o = pe.pg.orig, r = Math.min(1, 1100 / Math.max(o.width, o.height));
+          cv.width = Math.max(1, Math.round(o.width * r)); cv.height = Math.max(1, Math.round(o.height * r));
+          const x = cv.getContext('2d'); x.drawImage(o, 0, 0, cv.width, cv.height);
+          const P = pe.q.map(p => [p[0] * cv.width, p[1] * cv.height]);
+          x.fillStyle = 'rgba(0,0,0,0.55)'; x.beginPath(); x.rect(0, 0, cv.width, cv.height);
+          P.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.fill('evenodd');
+          x.lineWidth = Math.max(2, cv.width / 300); x.strokeStyle = '#22C55E'; x.beginPath();
+          P.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.stroke();
+          const rr = Math.max(11, cv.width / 38);
+          for (const p of P) { x.beginPath(); x.arc(p[0], p[1], rr, 0, 7); x.fillStyle = '#22C55E'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#fff'; x.stroke(); }
+        } else {
+          if (!pe.base) pe.base = renderScanBase(pe.pg, 1100);
+          cv.width = pe.base.width; cv.height = pe.base.height;
+          const x = cv.getContext('2d'); x.drawImage(pe.base, 0, 0);
+          drawMarks(x, cv.width, cv.height, pe.pg.marks, pe.sel);
+        }
+      }
+      function peOpts() {
+        const box = $('peOpts'); box.replaceChildren();
+        const btn = (label, fn, on) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn' + (on ? ' on' : ''); b.textContent = label; b.onclick = fn; box.appendChild(b); return b; };
+        const pg = pe.pg;
+        if (pe.mode === 'crop') {
+          const t = document.createElement('div'); t.style.cssText = 'width:100%;text-align:center;font-size:12px;opacity:.8'; t.textContent = 'Drag the green corners to the corners of the page'; box.appendChild(t);
+          btn('Auto detect', () => { let q = null; try { q = detectDoc(pg.orig, pg.orig.width, pg.orig.height); } catch {} if (!q) return showNotice('Could not find the page edges. Drag the corners instead.'); pe.q = q; peDisplayCanvas(); });
+          btn('Whole picture', () => { pe.q = [[0, 0], [1, 0], [1, 1], [0, 1]]; peDisplayCanvas(); });
+        } else if (pe.mode === 'sign' || pe.mode === 'text') {
+          if (pe.mode === 'sign') btn('+ Signature', () => peSigSheet());
+          else {
+            const inp = document.createElement('input'); inp.type = 'text'; inp.id = 'peTextInp'; inp.placeholder = 'Type text'; inp.maxLength = 120; box.appendChild(inp);
+            const col = document.createElement('select'); col.id = 'peTextCol'; col.className = 'cap-btn';
+            for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8'], ['Red', '#DC2626'], ['Green', '#15803D']]) { const o = document.createElement('option'); o.value = v; o.textContent = n; col.appendChild(o); }
+            box.appendChild(col);
+            btn('Add', () => { const v = inp.value.trim(); if (!v) return; peAddMark(textCanvas(v, col.value), 0.5, 0.5, Math.min(0.8, 0.05 + v.length * 0.035)); inp.value = ''; peOpts(); peDisplayCanvas(); });
+          }
+          const m = pg.marks[pe.sel];
+          if (m) {
+            const r = document.createElement('input'); r.type = 'range'; r.min = '5'; r.max = '95'; r.value = String(Math.round(m.w * 100)); r.setAttribute('aria-label', 'Size');
+            r.oninput = () => { m.w = r.value / 100; peDisplayCanvas(); };
+            box.appendChild(r);
+            btn('↺', () => { m.rot = (m.rot || 0) - Math.PI / 12; peDisplayCanvas(); });
+            btn('↻', () => { m.rot = (m.rot || 0) + Math.PI / 12; peDisplayCanvas(); });
+            btn('Delete', () => { pg.marks.splice(pe.sel, 1); pe.sel = -1; peOpts(); peDisplayCanvas(); });
+          } else if (pg.marks.length) {
+            const t = document.createElement('div'); t.style.cssText = 'width:100%;text-align:center;font-size:12px;opacity:.8'; t.textContent = 'Tap a mark to move, resize or delete it'; box.appendChild(t);
+          }
+        } else {
+          for (const [k, l] of [['orig', 'Original'], ['enh', 'Clean'], ['bw', 'Black & white']]) btn(l, () => { pg.filter = k; pe.base = null; peOpts(); peDisplayCanvas(); }, pg.filter === k);
+          btn('Rotate ↻', () => { rotatePage(pg); pe.base = null; peDisplayCanvas(); });
+        }
+      }
+      function peSetMode(m) {
+        if (pe.mode === 'crop' && m !== 'crop') peApplyCrop();
+        pe.mode = m; pe.sel = -1; pe.base = null;
+        if (m === 'crop') pe.q = (pe.pg.quad || [[0.03, 0.03], [0.97, 0.03], [0.97, 0.97], [0.03, 0.97]]).map(p => p.slice());
+        for (const b of $('peTabs').children) b.classList.toggle('on', b.dataset.m === m);
+        peOpts(); peDisplayCanvas();
+      }
+      function peApplyCrop() {
+        const pg = pe.pg, q = pe.q; if (!q) return;
+        const full = q.every((p, i) => Math.abs(p[0] - [0, 1, 1, 0][i]) < 0.002 && Math.abs(p[1] - [0, 0, 1, 1][i]) < 0.002);
+        const same = pg.quad && pg.quad.every((p, i) => Math.abs(p[0] - q[i][0]) < 0.0005 && Math.abs(p[1] - q[i][1]) < 0.0005);
+        if (same || (!pg.quad && full)) return;
+        // never let the corners cross: the page must stay a proper four-sided shape
+        if (quadArea(q) < 0.01) { showNotice('That crop is too small. Pick a larger area.'); return; }
+        pg.quad = full ? null : q.map(p => p.slice());
+        pg.src = pg.quad ? warpQuad(pg.orig, pg.quad) : pg.orig;
+      }
+      function peAddMark(c, cx, cy, w) {
+        const m = { c, cx, cy, w, rot: 0 };
+        pe.pg.marks.push(m); pe.sel = pe.pg.marks.length - 1; peOpts(); peDisplayCanvas();
+      }
+      function textCanvas(text, color) {
+        const c = document.createElement('canvas'), x = c.getContext('2d');
+        const font = '700 72px system-ui, -apple-system, "Segoe UI", sans-serif';
+        x.font = font; const w = Math.ceil(x.measureText(text).width) + 24;
+        c.width = Math.max(40, w); c.height = 100;
+        const y = c.getContext('2d'); y.font = font; y.fillStyle = color; y.textBaseline = 'middle'; y.fillText(text, 12, 54);
+        return c;
+      }
+      function imgToCanvas(url) {
+        return new Promise((res, rej) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); res(c); }; i.onerror = rej; i.src = url; });
+      }
+      function peSigSheet() {
+        const sh = $('peSheet'); sh.replaceChildren(); sh.classList.remove('hidden');
+        const h = document.createElement('div'); h.style.cssText = 'font-size:16px;font-weight:700'; h.textContent = 'Your signature'; sh.appendChild(h);
+        const saved = document.createElement('div'); saved.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:center';
+        const drawSaved = () => {
+          saved.replaceChildren();
+          const list = loadSigs();
+          if (!list.length) return;
+          const l = document.createElement('div'); l.style.cssText = 'width:100%;font-size:12px;opacity:.7'; l.textContent = 'Saved signatures, tap to use'; saved.appendChild(l);
+          list.forEach((u, i) => {
+            const chip = document.createElement('div'); chip.className = 'pe-chip';
+            const im = document.createElement('img'); im.src = u; im.alt = 'Saved signature'; chip.appendChild(im);
+            const del = document.createElement('b'); del.textContent = '✕'; del.onclick = (e) => { e.stopPropagation(); const a = loadSigs(); a.splice(i, 1); saveSigs(a); drawSaved(); };
+            chip.appendChild(del);
+            chip.onclick = async () => { try { const c = await imgToCanvas(u); sh.classList.add('hidden'); peAddMark(c, 0.68, 0.86, 0.36); } catch {} };
+            saved.appendChild(chip);
+          });
+        };
+        drawSaved(); sh.appendChild(saved);
+        const pad = document.createElement('canvas'); pad.className = 'pe-pad'; pad.width = 800; pad.height = 400; sh.appendChild(pad);
+        const hint = document.createElement('div'); hint.style.cssText = 'font-size:12px;opacity:.7;text-align:center'; hint.textContent = 'Sign with your finger in the white box'; sh.appendChild(hint);
+        const x = pad.getContext('2d'); let color = '#111111', last = null, ink = null;
+        const pos = (e) => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; };
+        pad.onpointerdown = (e) => { pad.setPointerCapture(e.pointerId); last = pos(e); x.strokeStyle = color; x.lineWidth = 6; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(last[0], last[1]); x.lineTo(last[0] + 0.1, last[1]); x.stroke(); ink = ink || [last[0], last[1], last[0], last[1]]; e.preventDefault(); };
+        pad.onpointermove = (e) => { if (!last) return; const p = pos(e); const mx = (last[0] + p[0]) / 2, my = (last[1] + p[1]) / 2; x.beginPath(); x.moveTo(last[0], last[1]); x.quadraticCurveTo(last[0], last[1], mx, my); x.stroke(); last = p; ink[0] = Math.min(ink[0], p[0]); ink[1] = Math.min(ink[1], p[1]); ink[2] = Math.max(ink[2], p[0]); ink[3] = Math.max(ink[3], p[1]); };
+        pad.onpointerup = pad.onpointercancel = () => { last = null; };
+        const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+        for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8']]) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.textContent = n; b.onclick = () => { color = v; }; row.appendChild(b); }
+        const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'cap-btn'; clear.textContent = 'Clear'; clear.onclick = () => { x.clearRect(0, 0, pad.width, pad.height); ink = null; }; row.appendChild(clear);
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'cap-btn'; cancel.textContent = 'Cancel'; cancel.onclick = () => sh.classList.add('hidden');
+        const use = document.createElement('button'); use.type = 'button'; use.className = 'cap-btn primary'; use.textContent = 'Use signature';
+        use.onclick = () => {
+          if (!ink) return showNotice('Draw your signature first.');
+          const pad8 = 14, sx = Math.max(0, ink[0] - pad8), sy = Math.max(0, ink[1] - pad8), sw = Math.min(pad.width, ink[2] + pad8) - sx, sy2 = Math.min(pad.height, ink[3] + pad8) - sy;
+          const out = document.createElement('canvas'); out.width = Math.max(10, Math.round(sw)); out.height = Math.max(10, Math.round(sy2));
+          out.getContext('2d').drawImage(pad, sx, sy, sw, sy2, 0, 0, out.width, out.height);
+          const a = loadSigs(); a.unshift(out.toDataURL('image/png')); saveSigs(a);
+          sh.classList.add('hidden'); peAddMark(out, 0.68, 0.86, 0.36);
+        };
+        const row2 = document.createElement('div'); row2.style.cssText = 'display:flex;gap:8px;justify-content:flex-end'; row2.append(cancel, use);
+        sh.append(row, row2);
+      }
+      function peClose() {
+        $('pgEdit').classList.add('hidden'); $('peSheet').classList.add('hidden'); overlayClosed(peClose);
+        const fn = pe.onDone; pe.pg = null; pe.onDone = null; if (fn) fn();
+      }
+      function openPageEditor(pg, mode, onDone) {
+        pe.pg = pg; pe.onDone = onDone; $('pgEdit').classList.remove('hidden'); overlayOpened(peClose);
+        pe.snapshot = { quad: pg.quad && pg.quad.map(p => p.slice()), src: pg.src, rot: pg.rot, filter: pg.filter, marks: pg.marks.map(m => ({ ...m })) };
+        pe.mode = ''; peSetMode(mode || 'crop');
+      }
+      $('peDone').onclick = () => { if (pe.mode === 'crop') peApplyCrop(); pe.snapshot = null; peClose(); };
+      $('peCancel').onclick = () => {
+        const sn = pe.snapshot, pg = pe.pg;
+        if (sn && pg) { pg.quad = sn.quad; pg.src = sn.src; pg.rot = sn.rot; pg.filter = sn.filter; pg.marks = sn.marks; }
+        pe.snapshot = null; peClose();
+      };
+      for (const b of $('peTabs').children) b.onclick = () => peSetMode(b.dataset.m);
+      (() => {
+        const cv = $('peCanvas');
+        const frac = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+        cv.onpointerdown = (e) => {
+          if (!pe.pg) return;
+          const f = frac(e), r = cv.getBoundingClientRect();
+          if (pe.mode === 'crop') {
+            let bi = -1, bd = 1e9;
+            pe.q.forEach((p, i) => { const d = Math.hypot((p[0] - f[0]) * r.width, (p[1] - f[1]) * r.height); if (d < bd) { bd = d; bi = i; } });
+            if (bd < 56) { pe.drag = { i: bi }; cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+          } else if (pe.mode === 'sign' || pe.mode === 'text') {
+            const W = cv.width, H = cv.height; let hit = -1;
+            for (let i = pe.pg.marks.length - 1; i >= 0; i--) {
+              const m = pe.pg.marks[i], mw = m.w * W, mh = mw * (m.c.height / m.c.width);
+              const dx = f[0] * W - m.cx * W, dy = f[1] * H - m.cy * H, a = -(m.rot || 0);
+              const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+              if (Math.abs(lx) <= mw / 2 + 12 && Math.abs(ly) <= mh / 2 + 12) { hit = i; break; }
+            }
+            const changed = hit !== pe.sel; pe.sel = hit;
+            if (hit >= 0) { const m = pe.pg.marks[hit]; pe.drag = { m, ox: m.cx - f[0], oy: m.cy - f[1] }; cv.setPointerCapture(e.pointerId); }
+            if (changed) peOpts();
+            peDisplayCanvas(); e.preventDefault();
+          }
+        };
+        cv.onpointermove = (e) => {
+          if (!pe.drag) return; const f = frac(e);
+          if (pe.mode === 'crop') { pe.q[pe.drag.i] = [Math.min(1, Math.max(0, f[0])), Math.min(1, Math.max(0, f[1]))]; }
+          else { pe.drag.m.cx = Math.min(1, Math.max(0, f[0] + pe.drag.ox)); pe.drag.m.cy = Math.min(1, Math.max(0, f[1] + pe.drag.oy)); }
+          peDisplayCanvas();
+        };
+        cv.onpointerup = cv.onpointercancel = () => { pe.drag = null; };
+      })();
+
       function renderScanReview() {
         capShow('scan');
         const grid = $('scanView'); grid.replaceChildren();
         cap.pages.forEach((pg, i) => {
           const card = document.createElement('div'); card.className = 'scan-page';
-          card.appendChild(renderScanPage(pg, 420));
+          const pv = renderScanPage(pg, 420); pv.style.cursor = 'pointer'; pv.onclick = () => openPageEditor(pg, 'crop', renderScanReview);
+          card.appendChild(pv);
           const tools = document.createElement('div'); tools.className = 'scan-tools';
           const add = (label, title, fn, on, dis) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); if (on) b.classList.add('on'); if (dis) b.disabled = true; b.onclick = fn; tools.appendChild(b); };
           add('Orig', 'Original colours', () => { pg.filter = 'orig'; renderScanReview(); }, pg.filter === 'orig');
           add('Clean', 'Clean up page', () => { pg.filter = 'enh'; renderScanReview(); }, pg.filter === 'enh');
           add('B&W', 'Black and white', () => { pg.filter = 'bw'; renderScanReview(); }, pg.filter === 'bw');
-          add('↻', 'Rotate', () => { pg.rot = (pg.rot + 90) % 360; renderScanReview(); });
+          add('Edit', 'Crop, sign or add text', () => openPageEditor(pg, 'crop', renderScanReview));
+          add('Sign', 'Add your signature', () => openPageEditor(pg, 'sign', renderScanReview));
+          add('↻', 'Rotate', () => { rotatePage(pg); renderScanReview(); });
           add('←', 'Move earlier', () => { [cap.pages[i - 1], cap.pages[i]] = [cap.pages[i], cap.pages[i - 1]]; renderScanReview(); }, false, i === 0);
           add('→', 'Move later', () => { [cap.pages[i + 1], cap.pages[i]] = [cap.pages[i], cap.pages[i + 1]]; renderScanReview(); }, false, i === cap.pages.length - 1);
           add('✕', 'Delete page', () => { cap.pages.splice(i, 1); if (!cap.pages.length) { capShow('cam'); capStartStream(); } else renderScanReview(); });
@@ -12089,7 +12332,7 @@
       }
 
       // Minimal PDF writer: one JPEG per page, page shaped like the picture.
-      async function buildPdf(canvases, quality) {
+      async function buildPdf(canvases, quality, size) {
         const enc = new TextEncoder();
         const parts = []; let offset = 0; const xref = [];
         const push = (u8) => { parts.push(u8); offset += u8.length; };
@@ -12103,11 +12346,20 @@
           const c = canvases[i];
           const blob = await canvasToBlob(c, quality);
           const jpg = new Uint8Array(await blob.arrayBuffer());
-          const sc = 842 / Math.max(c.width, c.height);
-          const pw = (c.width * sc).toFixed(2), ph = (c.height * sc).toFixed(2);
+          let pw, ph, dx = 0, dy = 0, dw, dh;
+          if (size === 'a4' || size === 'letter') {
+            const land = c.width > c.height, base = size === 'a4' ? [595.28, 841.89] : [612, 792], m = 18;
+            pw = land ? base[1] : base[0]; ph = land ? base[0] : base[1];
+            const sc = Math.min((pw - 2 * m) / c.width, (ph - 2 * m) / c.height);
+            dw = c.width * sc; dh = c.height * sc; dx = (pw - dw) / 2; dy = (ph - dh) / 2;
+          } else {
+            const sc = 842 / Math.max(c.width, c.height);
+            pw = c.width * sc; ph = c.height * sc; dw = pw; dh = ph;
+          }
+          const f2 = (v) => v.toFixed(2);
           const id = 3 + i * 3;
-          obj(id, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + pw + ' ' + ph + ']/Resources<</XObject<</Im0 ' + (id + 2) + ' 0 R>>>>/Contents ' + (id + 1) + ' 0 R>>');
-          const content = 'q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q';
+          obj(id, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + f2(pw) + ' ' + f2(ph) + ']/Resources<</XObject<</Im0 ' + (id + 2) + ' 0 R>>>>/Contents ' + (id + 1) + ' 0 R>>');
+          const content = 'q ' + f2(dw) + ' 0 0 ' + f2(dh) + ' ' + f2(dx) + ' ' + f2(dy) + ' cm /Im0 Do Q';
           obj(id + 1, '<</Length ' + content.length + '>>\nstream\n' + content + '\nendstream');
           xref[id + 2] = offset;
           text(id + 2 + ' 0 obj\n<</Type/XObject/Subtype/Image/Width ' + c.width + '/Height ' + c.height + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + jpg.length + '>>\nstream\n');
@@ -12126,8 +12378,10 @@
         $('scanSend').disabled = true; $('scanAdd').disabled = true;
         const label = $('scanSend').textContent; $('scanSend').textContent = 'Building…';
         try {
-          let blob = await buildPdf(cap.pages.map(p => renderScanPage(p, SCAN_MAX_DIM)), 0.8);
-          if (blob.size > 3.5 * 1024 * 1024) blob = await buildPdf(cap.pages.map(p => renderScanPage(p, 1300)), 0.65);
+          const Q = { high: [0.9, 2300], medium: [0.78, 1700], small: [0.6, 1200] }[$('scanQual').value] || [0.78, 1700];
+          const size = $('scanSize').value;
+          let blob = await buildPdf(cap.pages.map(p => renderScanPage(p, Q[1], -1)), Q[0], size);
+          if ($('scanQual').value === 'medium' && blob.size > 3.5 * 1024 * 1024) blob = await buildPdf(cap.pages.map(p => renderScanPage(p, 1300, -1)), 0.65, size);
           const d = new Date(), z = (v) => String(v).padStart(2, '0');
           const file = new File([blob], `Scan_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.pdf`, { type: 'application/pdf' });
           capClose();
