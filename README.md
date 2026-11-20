@@ -91,6 +91,7 @@ MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for t
 ## Camera, scan to PDF and PDF viewer
 In a chat, tap the attach button:
 - **Camera** takes a photo inside the app (front/back switch, or pick from the gallery) and sends it as an image after a preview.
+- **Auto scan** (on by default, toggle "Auto: on/off"): the scanner finds the page in the live picture, outlines it, captures by itself when it holds still, and crops and straightens it. Move to the next page and it captures again. Pages from the gallery are cropped the same way.
 - **Scan to PDF** captures as many pages as you want, then lets you choose Original / Clean / Black & white per page, rotate, reorder or delete pages, add more, and sends one PDF. The PDF is built on the phone; nothing is uploaded anywhere else.
 - **Open** on any PDF in a chat shows it inside the app (scroll, zoom, Save). The viewer uses [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0, in `www/vendor/pdfjs/`), loaded only when you open a PDF.
 
@@ -162,7 +163,7 @@ Choose Off, 10 seconds, 1 hour or 24 hours per chat (chat info > Appearance) or 
 
 ## Link a new phone with a QR code
 
-On the new phone choose "Link from another phone (show QR)" on the sign-in screen: it shows an orange QR. On the signed-in phone open Settings > Link a new device (phone lock) and scan it; both phones show the same 4-digit check code and the main phone confirms (phone lock again). The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
+On the new phone choose "Link from another phone (show QR)" on the sign-in screen: it shows an orange QR. On the signed-in phone open Settings > Link a new device (phone lock) and scan it; both phones show the same 4-digit check code and the main phone confirms (phone lock again). Your chat list and recent text messages (not photos or files) travel with it, encrypted with the same key. The two phones derive a one-time AES-256-GCM key (ephemeral ECDH P-256), the account keys travel encrypted over a one-time relay topic, and the new phone opens signed in. The code expires after 5 minutes.
 
 ## Voice speed
 

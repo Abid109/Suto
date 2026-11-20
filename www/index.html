@@ -2094,11 +2094,14 @@
       <video id="capVideo" playsinline muted autoplay></video>
       <div id="capCount" class="cap-count hidden"></div>
       <div id="capMsg" class="cap-msg hidden"></div>
+      <canvas id="capOutline" style="position:absolute;pointer-events:none;display:none"></canvas>
+      <div id="capHint" class="cap-count hidden" style="left:50%;right:auto;top:10px;transform:translateX(-50%)"></div>
       <button id="capNative" class="cap-btn primary hidden" type="button" style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%)">Use phone camera app</button>
     </div>
     <div id="capCamBar" class="cap-bar">
       <button id="capGallery" class="cap-btn" type="button">Gallery</button>
       <button id="capShutter" class="cap-shutter" type="button" aria-label="Take photo"></button>
+      <button id="capAuto" class="cap-btn hidden" type="button">Auto: on</button>
       <button id="capFlip" class="cap-btn" type="button">Flip</button>
     </div>
     <div id="capPrevView" class="cap-stage hidden"><img id="capPrevImg" alt="Photo preview" /></div>
@@ -11761,6 +11764,7 @@
         $('capTitle').textContent = cap.mode === 'scan' ? (view === 'scan' ? 'Pages (' + cap.pages.length + ')' : 'Scan to PDF') : 'Camera';
       }
       function capStopStream() {
+        try { autoStop(); } catch {}
         try { cap.stream?.getTracks().forEach(t => t.stop()); } catch {}
         cap.stream = null;
         try { $('capVideo').srcObject = null; } catch {}
@@ -11792,6 +11796,7 @@
         for (const t of st.getVideoTracks()) t.onended = () => { if (cap.stream === st && !$('capOverlay').classList.contains('hidden')) setTimeout(capStartStream, 400); };
         const v = $('capVideo'); v.srcObject = st;
         try { await v.play(); } catch {}
+        autoStart();
         // Some WebViews hand over a stream that never shows a picture: offer a way out instead of a black screen.
         setTimeout(() => {
           if (seq === capStartSeq && cap.stream === st && !v.videoWidth && !$('capOverlay').classList.contains('hidden')) {
@@ -11841,10 +11846,153 @@
         c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
         return c;
       }
+
+      // ---- Auto scan: find the page in the live picture, outline it, capture when it holds still, crop and straighten ----
+      const autoScan = { on: true, timer: null, last: null, stable: 0, needMove: false, work: null };
+      try { autoScan.on = localStorage.getItem('sotto_autoscan') !== '0'; } catch {}
+      function quadArea(q) { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; a += p[0] * n[1] - n[0] * p[1]; } return Math.abs(a) / 2; }
+      function quadDist(a, b) { let m = 0; for (let i = 0; i < 4; i++) m = Math.max(m, Math.hypot(a[i][0] - b[i][0], a[i][1] - b[i][1])); return m; }
+      // Returns [TL, TR, BR, BL] with coordinates 0..1, or null when no page-like shape is found.
+      function detectDoc(source, sw, sh) {
+        if (!sw || !sh) return null;
+        const W = 120, H = Math.max(8, Math.round(W * sh / sw));
+        if (!autoScan.work) autoScan.work = document.createElement('canvas');
+        const c = autoScan.work; c.width = W; c.height = H;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.drawImage(source, 0, 0, W, H);
+        const d = x.getImageData(0, 0, W, H).data, n = W * H;
+        const g = new Uint8Array(n), hist = new Uint32Array(256);
+        for (let i = 0; i < n; i++) { const v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; g[i] = v; hist[v]++; }
+        let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+        let wB = 0, sB = 0, best = 0, thr = 128;
+        for (let t = 0; t < 256; t++) {
+          wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+          sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+          if (v > best) { best = v; thr = t; }
+        }
+        if (best < 1) return null;
+        for (const bright of [true, false]) {
+          const mask = new Uint8Array(n);
+          for (let i = 0; i < n; i++) mask[i] = (bright ? g[i] > thr : g[i] <= thr) ? 1 : 0;
+          const seen = new Uint8Array(n), stack = new Int32Array(n);
+          let bestC = null;
+          for (let s0 = 0; s0 < n; s0++) {
+            if (!mask[s0] || seen[s0]) continue;
+            let sp = 0, area = 0, tl = Infinity, br = -Infinity, tr = -Infinity, bl = Infinity;
+            let ptl = null, pbr = null, ptr = null, pbl = null, touch = 0, tT = 0, tB = 0, tL = 0, tR = 0;
+            stack[sp++] = s0; seen[s0] = 1;
+            while (sp) {
+              const i = stack[--sp], px = i % W, py = (i / W) | 0; area++;
+              const a = px + py, b = px - py;
+              if (a < tl) { tl = a; ptl = [px, py]; } if (a > br) { br = a; pbr = [px, py]; }
+              if (b > tr) { tr = b; ptr = [px, py]; } if (b < bl) { bl = b; pbl = [px, py]; }
+              if (py === 0) tT = 1; if (py === H - 1) tB = 1; if (px === 0) tL = 1; if (px === W - 1) tR = 1;
+              if (px > 0 && mask[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; stack[sp++] = i - 1; }
+              if (px < W - 1 && mask[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; stack[sp++] = i + 1; }
+              if (py > 0 && mask[i - W] && !seen[i - W]) { seen[i - W] = 1; stack[sp++] = i - W; }
+              if (py < H - 1 && mask[i + W] && !seen[i + W]) { seen[i + W] = 1; stack[sp++] = i + W; }
+            }
+            touch = tT + tB + tL + tR;
+            if (!bestC || area > bestC.area) bestC = { area, q: [ptl, ptr, pbr, pbl], touch };
+          }
+          if (!bestC) continue;
+          const frac = bestC.area / n;
+          if (frac < 0.12 || frac > 0.97) continue;
+          if (!bright && bestC.touch > 2) continue; // a dark blob wrapped around the picture is the background, not a page
+          const q = bestC.q.map(p => [(p[0] + 0.5) / W, (p[1] + 0.5) / H]);
+          const qa = quadArea(q);
+          if (qa < 0.12 || qa / Math.max(frac, 0.01) > 1.6 || frac / qa > 1.5) continue; // shape is not close to a four-corner page
+          return q;
+        }
+        return null;
+      }
+      // Straightens the page: maps the four corners onto a flat rectangle.
+      function warpQuad(src, q) {
+        const sw = src.width, sh = src.height;
+        const P = q.map(p => [p[0] * sw, p[1] * sh]);
+        const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+        let w = Math.round((len(P[0], P[1]) + len(P[3], P[2])) / 2), h = Math.round((len(P[0], P[3]) + len(P[1], P[2])) / 2);
+        const k = Math.min(1, SCAN_MAX_DIM / Math.max(w, h)); w = Math.max(32, Math.round(w * k)); h = Math.max(32, Math.round(h * k));
+        const sctx = src.getContext('2d', { willReadFrequently: true });
+        const sd = sctx.getImageData(0, 0, sw, sh).data;
+        const out = document.createElement('canvas'); out.width = w; out.height = h;
+        const octx = out.getContext('2d'); const od = octx.createImageData(w, h), o = od.data;
+        for (let j = 0; j < h; j++) {
+          const v = j / (h - 1);
+          const lx = P[0][0] + (P[3][0] - P[0][0]) * v, ly = P[0][1] + (P[3][1] - P[0][1]) * v;
+          const rx = P[1][0] + (P[2][0] - P[1][0]) * v, ry = P[1][1] + (P[2][1] - P[1][1]) * v;
+          for (let i = 0; i < w; i++) {
+            const u = i / (w - 1);
+            const fx = Math.min(sw - 1.001, Math.max(0, lx + (rx - lx) * u)), fy = Math.min(sh - 1.001, Math.max(0, ly + (ry - ly) * u));
+            const x0 = fx | 0, y0 = fy | 0, ax = fx - x0, ay = fy - y0;
+            const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, oi = (j * w + i) * 4;
+            for (let c = 0; c < 3; c++) o[oi + c] = (sd[i00 + c] * (1 - ax) + sd[i10 + c] * ax) * (1 - ay) + (sd[i01 + c] * (1 - ax) + sd[i11 + c] * ax) * ay;
+            o[oi + 3] = 255;
+          }
+        }
+        octx.putImageData(od, 0, 0);
+        return out;
+      }
+      function autoSyncUi() {
+        const scan = cap.mode === 'scan';
+        $('capAuto').classList.toggle('hidden', !scan);
+        $('capAuto').textContent = 'Auto: ' + (autoScan.on ? 'on' : 'off');
+        if (!scan || !autoScan.on) { autoDrawQuad(null); $('capHint').classList.add('hidden'); }
+      }
+      function autoDrawQuad(q, color) {
+        const cv = $('capOutline'), v = $('capVideo');
+        if (!q || !v.offsetWidth) { cv.style.display = 'none'; return; }
+        cv.style.display = 'block';
+        cv.style.left = v.offsetLeft + 'px'; cv.style.top = v.offsetTop + 'px';
+        cv.style.width = v.offsetWidth + 'px'; cv.style.height = v.offsetHeight + 'px';
+        cv.width = v.offsetWidth; cv.height = v.offsetHeight;
+        const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height);
+        x.lineWidth = 3; x.strokeStyle = color || '#22C55E'; x.fillStyle = (color || '#22C55E') + '33';
+        x.beginPath(); q.forEach((p, i) => { const px = p[0] * cv.width, py = p[1] * cv.height; i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.closePath(); x.fill(); x.stroke();
+      }
+      function autoStop() { clearInterval(autoScan.timer); autoScan.timer = null; autoScan.last = null; autoScan.stable = 0; autoDrawQuad(null); }
+      function autoCapturePage(frame, q) {
+        const page = q ? warpQuad(frame, q) : shrinkCanvas(frame, SCAN_MAX_DIM);
+        cap.pages.push({ src: page, rot: 0, filter: 'enh' });
+        $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
+        $('capCount').classList.remove('hidden'); $('capDone').classList.remove('hidden');
+      }
+      function autoStart() {
+        autoStop();
+        autoSyncUi();
+        if (cap.mode !== 'scan' || !autoScan.on) return;
+        const hint = $('capHint');
+        autoScan.timer = setInterval(() => {
+          const v = $('capVideo');
+          if ($('capOverlay').classList.contains('hidden') || $('capCamView').classList.contains('hidden') || !cap.stream || !autoScan.on) { autoStop(); return; }
+          if (!v.videoWidth || v.readyState < 2) return;
+          let q = null; try { q = detectDoc(v, v.videoWidth, v.videoHeight); } catch {}
+          if (autoScan.needMove) {
+            if (!q || (autoScan.done && quadDist(q, autoScan.done) > 0.1)) autoScan.needMove = false;
+            else { autoDrawQuad(q, '#A1A1AA'); hint.textContent = 'Captured. Move to the next page'; hint.classList.remove('hidden'); return; }
+          }
+          if (!q) { autoScan.last = null; autoScan.stable = 0; autoDrawQuad(null); hint.textContent = 'Point at a page'; hint.classList.remove('hidden'); return; }
+          if (autoScan.last && quadDist(q, autoScan.last) < 0.035) autoScan.stable++; else autoScan.stable = 0;
+          autoScan.last = q;
+          autoDrawQuad(q, autoScan.stable >= 2 ? '#22C55E' : '#F59E0B');
+          hint.textContent = autoScan.stable >= 2 ? 'Hold still…' : 'Page found';
+          hint.classList.remove('hidden');
+          if (autoScan.stable >= 4) {
+            const frame = grabFrame();
+            if (frame) { autoCapturePage(frame, q); autoScan.done = q; autoScan.needMove = true; autoScan.stable = 0; hint.textContent = 'Captured'; try { navigator.vibrate?.(40); } catch {} }
+          }
+        }, 300);
+      }
+      $('capAuto').onclick = () => {
+        autoScan.on = !autoScan.on;
+        try { localStorage.setItem('sotto_autoscan', autoScan.on ? '1' : '0'); } catch {}
+        autoStart();
+      };
       async function capShutter() {
         const frame = grabFrame();
         if (!frame) return showNotice('Camera is not ready yet. Wait a second, or tap Flip.');
         if (cap.mode === 'scan') {
+          if (autoScan.on) { let q = autoScan.last; try { q = detectDoc(frame, frame.width, frame.height) || q; } catch {} autoCapturePage(frame, q); return; }
           cap.pages.push({ src: shrinkCanvas(frame, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
           $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
           $('capCount').classList.remove('hidden');
@@ -11867,7 +12015,7 @@
             const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
             const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
             c.getContext('2d').drawImage(img, 0, 0);
-            if (cap.mode === 'scan') cap.pages.push({ src: shrinkCanvas(c, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
+            if (cap.mode === 'scan') { let q = null; if (autoScan.on) { try { q = detectDoc(c, c.width, c.height); } catch {} } cap.pages.push({ src: q ? warpQuad(c, q) : shrinkCanvas(c, SCAN_MAX_DIM), rot: 0, filter: 'enh' }); }
             else {
               const blob = await canvasToBlob(shrinkCanvas(c, 2400), 0.88);
               cap.shot = blob;
