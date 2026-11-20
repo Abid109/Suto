@@ -50,14 +50,14 @@
   .navr { display: flex; align-items: center; gap: 8px; }
   .lang { height: 36px; border-radius: 12px; border: 0; background: var(--pill); color: var(--ink); font: 600 12px var(--mono); padding: 0 10px; cursor: pointer; max-width: 110px; }
 
-  /* buttons: black pill with a dotted coral tile, like the reference */
+  /* buttons: black pill with the app logo tile */
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 46px; padding: 0 22px; border-radius: 14px; border: 0; font: 700 13px var(--mono); white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform .25s var(--ease), box-shadow .25s, background .2s; position: relative; }
   .btn:hover { transform: translateY(-2px); }
   .btn:active { transform: scale(.97); }
   .btn.coral { background: var(--btn); color: var(--btn-ink); padding-left: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.18); }
   .btn.coral:hover { box-shadow: 0 10px 26px rgba(0,0,0,0.26); }
-  .btn.coral::before { content: ''; width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0; background: radial-gradient(circle, rgba(255,255,255,.96) 1.5px, transparent 2px) center / 6px 6px, var(--coral); transition: transform .5s var(--ease); }
-  .btn.coral:hover::before { transform: rotate(90deg); }
+  .btn.coral::before { content: ''; width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0; background: url('icons/icon-192.png') center / cover no-repeat; transition: transform .5s var(--ease); }
+  .btn.coral:hover::before { transform: rotate(-12deg) scale(1.08); }
   .btn.soft { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
   .btn.soft:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
   .btn.line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
