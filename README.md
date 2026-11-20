@@ -8,7 +8,7 @@ All Android-specific behaviour lives outside it, in `scripts/MainActivity.java`.
 
 ## Download / open Sotto
 
-The website opens on a **home page** ([`www/welcome.html`](www/welcome.html)) for new visitors: a **Continue on web** button and download cards for Android, Windows, Mac, Linux and iPhone/iPad (the card for the visitor's own device is highlighted). Visitors who already have an account, chose *Continue on web* before, use the installed web app, or open an invite link go straight to the app; the sign-in screen has an *Apps & downloads* link back to the home page. The Android and desktop apps never show it. Download links point at `Abid109/Sotto-releases` when that public repo has builds, otherwise at this repo.
+The website opens on a **home page** ([`www/welcome.html`](www/welcome.html)) for new visitors: a **Continue on web** button and download cards for Android, Windows, Mac, Linux and iPhone/iPad (the card for the visitor's own device is highlighted). Visitors who already have an account, chose *Continue on web* before, use the installed web app, or open an invite link go straight to the app; the sign-in screen has an *Apps & downloads* link back to the home page. The home page can be read in **English, বাংলা and العربية** (Arabic switches the page to right-to-left); the picker is at the top, the browser's language is used the first time, and `?lang=bn` or `?lang=ar` opens a language directly. The Android and desktop apps never show it. Download links point at `Abid109/Sotto-releases` when that public repo has builds, otherwise at this repo.
 
 | Platform | Link |
 |---|---|

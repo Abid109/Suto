@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+Bengali:wght@400;500;700&family=Noto+Sans+Arabic:wght@400;500;700&display=swap" />
 <style>
   :root {
     --mint: #CFE4DD; --mint-2: #E4F0EB; --paper: #F4F9F6; --deep: #103A38; --mut: #4B6B68; --coral: #E8605A; --coral-d: #D24D47;
@@ -69,7 +69,7 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
   .card { background: var(--card); border-radius: 20px; padding: 22px; box-shadow: 0 1px 0 var(--line), 0 10px 26px rgba(16,58,56,0.06); display: flex; flex-direction: column; gap: 12px; position: relative; border: 1.5px solid transparent; }
   .card.rec { border-color: var(--coral); }
-  .badge { position: absolute; top: -11px; right: 16px; background: var(--coral); color: #fff; font-size: 10.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; display: none; }
+  .badge { position: absolute; top: -11px; background: var(--coral); color: #fff; font-size: 10.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; display: none; }
   .card.rec .badge { display: block; }
   .card .top { display: flex; align-items: center; gap: 12px; }
   .pico { width: 44px; height: 44px; border-radius: 14px; background: var(--pill); display: grid; place-items: center; flex-shrink: 0; }
@@ -89,6 +89,15 @@
   details p { margin: 0 0 14px; font-size: 12.5px; color: var(--mut); }
   footer { background: var(--paper); border-top: 1.5px solid var(--line); padding: 26px 0 40px; font-size: 11.5px; color: var(--mut); }
   footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+  html[lang="bn"] body { font-family: 'Noto Sans Bengali', var(--mono); line-height: 1.8; }
+  html[lang="ar"] body { font-family: 'Noto Sans Arabic', var(--mono); line-height: 1.85; }
+  html[lang="bn"] h1, html[lang="ar"] h1, html[lang="bn"] .sec h2, html[lang="ar"] .sec h2 { letter-spacing: 0; line-height: 1.35; }
+  html[lang="bn"] .btn, html[lang="ar"] .btn, html[lang="bn"] summary, html[lang="ar"] summary { font-family: inherit; }
+  .navr { display: flex; align-items: center; gap: 10px; }
+  .lang { height: 36px; border-radius: 999px; border: 0; background: var(--mint-2); color: var(--deep); font: 600 12px var(--mono); padding: 0 10px; cursor: pointer; max-width: 110px; }
+  html[lang="bn"] .lang, html[lang="ar"] .lang { font-family: inherit; }
+  .badge { inset-inline-end: 16px; right: auto; }
+  [dir="rtl"] .links { direction: rtl; }
   @media (max-width: 720px) {
     .links { display: none; }
     .feats { grid-template-columns: 1fr; gap: 18px; text-align: center; }
@@ -107,7 +116,10 @@
         Sotto
       </a>
       <div class="links"><a href="#features">Features</a><a href="#download">Download</a><a href="#faq">Questions</a></div>
-      <a class="btn coral sm webgo" href="index.html">Continue on web →</a>
+      <div class="navr">
+        <select id="lang" class="lang" aria-label="Language"><option value="en">English</option><option value="bn">বাংলা</option><option value="ar">العربية</option></select>
+        <a class="btn coral sm webgo" href="index.html">Continue on web →</a>
+      </div>
     </nav>
     <div class="hero-in">
       <h1>Say it softly.<br />Keep it private.</h1>
@@ -119,7 +131,7 @@
       </div>
       <div class="cta">
         <a class="btn coral webgo" href="index.html">Continue on web →</a>
-        <a class="btn soft" href="#download" id="getApps">Get the apps</a>
+        <a class="btn soft" href="#download" id="getApps" data-skip="1">Get the apps</a>
       </div>
     </div>
   </div>
@@ -224,7 +236,47 @@
   var cards = document.getElementById('cards'), mine = cards.querySelector('[data-os="' + os + '"]');
   if (mine && os !== 'web') { mine.classList.add('rec'); cards.insertBefore(mine, cards.firstChild); }
   var names = { android: 'Android', windows: 'Windows', mac: 'Mac', linux: 'Linux', ios: 'iPhone' };
-  if (names[os]) document.getElementById('getApps').textContent = os === 'ios' ? 'Add to Home Screen' : 'Get it for ' + names[os];
+  function renderGet() {
+    var d = L[lang] || {}, el = document.getElementById('getApps');
+    if (!names[os]) { el.textContent = d._getApps || 'Get the apps'; return; }
+    el.textContent = os === 'ios' ? (d._getIos || 'Add to Home Screen') : (d._getFor || 'Get it for {os}').replace('{os}', names[os]);
+  }
+  // ---- Languages: English, Bangla, Arabic (Arabic is right-to-left) ----
+  var L = {"bn": {"Features": "ফিচার", "Download": "ডাউনলোড", "Questions": "প্রশ্নোত্তর", "Continue on web →": "ওয়েবে চালিয়ে যান →", "Say it softly.<br>Keep it private.": "আস্তে বলুন।<br>গোপন রাখুন।", "Sotto is a free messenger with end-to-end encryption for chats, calls, photos and files. No phone number needed. Use it right here in your browser, or take it with you.": "Sotto একটি বিনামূল্যের মেসেঞ্জার, যেখানে চ্যাট, কল, ছবি ও ফাইল এন্ড-টু-এন্ড এনক্রিপ্টেড। ফোন নম্বর লাগে না। এখনই ব্রাউজারে ব্যবহার করুন, অথবা সঙ্গে নিয়ে যান।", "Private by design": "ডিজাইনেই গোপনীয়তা", "Messages, files and calls are encrypted on your device before they leave it.": "বার্তা, ফাইল ও কল আপনার ডিভাইস থেকে বের হওয়ার আগেই এনক্রিপ্ট হয়।", "Chats &amp; calls": "চ্যাট ও কল", "Groups you can manage, voice and video calls, voice notes and replies.": "নিজের নিয়ন্ত্রণে গ্রুপ, ভয়েস ও ভিডিও কল, ভয়েস নোট ও রিপ্লাই।", "Handy extras": "দরকারি সব সুবিধা", "Stickers, GIFs, a photo editor and a built-in PDF scanner with signing.": "স্টিকার, GIF, ফটো এডিটর এবং সই করার সুবিধাসহ বিল্ট-ইন PDF স্ক্যানার।", "Take Sotto with you": "Sotto সঙ্গে রাখুন", "Free on every device. Your account and chats can be linked between your phone and your computer.": "সব ডিভাইসে বিনামূল্যে। আপনার ফোন ও কম্পিউটারে একই অ্যাকাউন্ট ও চ্যাট যুক্ত করতে পারবেন।", "For your device": "আপনার ডিভাইসের জন্য", "AppImage or .deb · 64-bit": "AppImage বা .deb · 64-bit", "AppImage: make it executable (<code>chmod +x</code>), then run it. The .deb is for Debian and Ubuntu.": "AppImage-কে এক্সিকিউটেবল করুন (<code dir=\"ltr\">chmod +x</code>), তারপর চালান। .deb ফাইলটি Debian ও Ubuntu-র জন্য।", "Phone and tablet · APK": "ফোন ও ট্যাবলেট · APK", "Allow “install unknown apps” once. After that, updates arrive inside the app.": "একবার “অজানা অ্যাপ ইনস্টল” অনুমতি দিন। এরপর আপডেট অ্যাপের ভেতরেই আসবে।", "Download APK": "APK ডাউনলোড", "Windows 10 and 11 · 64-bit": "Windows 10 ও 11 · 64-bit", "If Windows warns you, choose “More info”, then “Run anyway”.": "Windows সতর্ক করলে “More info” চেপে “Run anyway” বেছে নিন।", "Installer": "ইনস্টলার", "Portable": "পোর্টেবল", "macOS · Apple Silicon or Intel": "macOS · Apple Silicon বা Intel", "First time: right-click the app and choose “Open”. Not sure which chip? Apple menu → About This Mac.": "প্রথমবার অ্যাপে রাইট-ক্লিক করে “Open” বেছে নিন। কোন চিপ, জানেন না? Apple মেনু → About This Mac।", "iPhone &amp; iPad": "iPhone ও iPad", "Web app · no download needed": "ওয়েব অ্যাপ · ডাউনলোড লাগে না", "Open Sotto in Safari, tap Share, then “Add to Home Screen”. It opens like an app.": "Safari-তে Sotto খুলে Share চাপুন, তারপর “Add to Home Screen”। এটি অ্যাপের মতোই খুলবে।", "Open web app": "ওয়েব অ্যাপ খুলুন", "Install web app": "ওয়েব অ্যাপ ইনস্টল করুন", "Any browser": "যেকোনো ব্রাউজার", "Nothing to install. To link a new device with your account, use the Android or desktop app.": "কিছু ইনস্টল করতে হয় না। নতুন ডিভাইসে অ্যাকাউন্ট যুক্ত করতে Android বা ডেস্কটপ অ্যাপ ব্যবহার করুন।", "Up and running in a minute": "এক মিনিটেই শুরু", "No phone number, no email.": "ফোন নম্বর নয়, ইমেইলও নয়।", "Choose a name": "একটি নাম বেছে নিন", "Pick a username and password, or just a display name. Your keys are made on your own device.": "ইউজারনেম ও পাসওয়ার্ড দিন, অথবা শুধু একটি প্রদর্শন নাম। আপনার কী আপনার নিজের ডিভাইসেই তৈরি হয়।", "Add people": "মানুষ যোগ করুন", "Share your QR code or handle. Create a group and add or remove members any time.": "আপনার QR কোড বা হ্যান্ডেল শেয়ার করুন। গ্রুপ খুলুন এবং যেকোনো সময় সদস্য যোগ বা বাদ দিন।", "Talk softly": "আস্তে কথা বলুন", "Chat, call, send photos and files. Back up your recovery code so you can always come back.": "চ্যাট করুন, কল করুন, ছবি ও ফাইল পাঠান। রিকভারি কোডের ব্যাকআপ রাখুন, যাতে সবসময় ফিরে আসতে পারেন।", "Good to know": "জানা ভালো", "Short, honest answers.": "সংক্ষিপ্ত, সৎ উত্তর।", "Is it really free?": "এটা কি সত্যিই বিনামূল্যে?", "Yes. No ads and no subscription. Sotto runs on free public relay servers, so there is nothing to pay for.": "হ্যাঁ। কোনো বিজ্ঞাপন বা সাবস্ক্রিপশন নেই। Sotto বিনামূল্যের পাবলিক রিলে সার্ভারে চলে, তাই কিছু দিতে হয় না।", "Can anyone read my messages?": "কেউ কি আমার বার্তা পড়তে পারে?", "Messages, files and calls are end-to-end encrypted, so only you and the people you talk to can read them. The relay servers can see technical details such as when a device connects, not what you wrote.": "বার্তা, ফাইল ও কল এন্ড-টু-এন্ড এনক্রিপ্টেড, তাই শুধু আপনি ও আপনার কথোপকথনের মানুষেরা পড়তে পারেন। রিলে সার্ভার কোনো ডিভাইস কখন সংযুক্ত হলো এমন প্রযুক্তিগত তথ্য দেখতে পারে, আপনি কী লিখেছেন তা নয়।", "What if I lose my phone?": "ফোন হারিয়ে গেলে কী হবে?", "Save your recovery code or recovery file from Profile. With it you can restore your account on a new device. Without it, your account and history cannot be recovered.": "প্রোফাইল থেকে আপনার রিকভারি কোড বা রিকভারি ফাইল সংরক্ষণ করুন। এটি থাকলে নতুন ডিভাইসে অ্যাকাউন্ট ফিরিয়ে আনতে পারবেন। না থাকলে অ্যাকাউন্ট ও ইতিহাস ফেরানো যাবে না।", "Can I use Sotto on my phone and my computer together?": "ফোন ও কম্পিউটারে একসাথে ব্যবহার করতে পারি?", "Yes. In the Android or desktop app, open Settings → Link a new device and scan the code from the new device. The website can join an account but cannot share one.": "হ্যাঁ। Android বা ডেস্কটপ অ্যাপে Settings → Link a new device খুলে নতুন ডিভাইস থেকে কোড স্ক্যান করুন। ওয়েবসাইট কোনো অ্যাকাউন্টে যোগ দিতে পারে, কিন্তু অ্যাকাউন্ট শেয়ার করতে পারে না।", "Windows or Mac says the app is not trusted": "Windows বা Mac বলছে অ্যাপটি বিশ্বস্ত নয়", "The desktop apps are not code-signed yet, which is what triggers the warning. On Windows choose “More info” then “Run anyway”. On Mac right-click the app and choose “Open”.": "ডেস্কটপ অ্যাপগুলো এখনও কোড-সাইন করা নয়, তাই এই সতর্কতা আসে। Windows-এ “More info” তারপর “Run anyway” বেছে নিন। Mac-এ অ্যাপে রাইট-ক্লিক করে “Open” বেছে নিন।", "Sotto · end-to-end encrypted · free": "Sotto · এন্ড-টু-এন্ড এনক্রিপ্টেড · বিনামূল্যে", "Continue on web": "ওয়েবে চালিয়ে যান", "Downloads": "ডাউনলোড", "_title": "Sotto — আস্তে বলুন", "_desc": "Sotto একটি বিনামূল্যের এন্ড-টু-এন্ড এনক্রিপ্টেড মেসেঞ্জার। ওয়েবে চালিয়ে যান, অথবা Android, Windows, Mac ও Linux অ্যাপ নামিয়ে নিন।", "_getApps": "অ্যাপ নিন", "_getFor": "{os}-এর জন্য নিন", "_getIos": "হোম স্ক্রিনে যোগ করুন", "_ver": "সর্বশেষ ডেস্কটপ বিল্ড: #", "_lang": "ভাষা"}, "ar": {"Features": "الميزات", "Download": "التنزيل", "Questions": "الأسئلة", "Continue on web →": "تابع على الويب ←", "Say it softly.<br>Keep it private.": "قلها بهدوء.<br>وابقَ خاصًا.", "Sotto is a free messenger with end-to-end encryption for chats, calls, photos and files. No phone number needed. Use it right here in your browser, or take it with you.": "Sotto تطبيق مراسلة مجاني بتشفير تام بين الطرفين للمحادثات والمكالمات والصور والملفات. لا يحتاج إلى رقم هاتف. استخدمه هنا في متصفحك الآن، أو خذه معك.", "Private by design": "خصوصية من التصميم", "Messages, files and calls are encrypted on your device before they leave it.": "تُشفَّر الرسائل والملفات والمكالمات على جهازك قبل أن تغادره.", "Chats &amp; calls": "محادثات ومكالمات", "Groups you can manage, voice and video calls, voice notes and replies.": "مجموعات تتحكم بها، ومكالمات صوتية ومرئية، ورسائل صوتية وردود.", "Handy extras": "إضافات مفيدة", "Stickers, GIFs, a photo editor and a built-in PDF scanner with signing.": "ملصقات وصور GIF ومحرر صور وماسح PDF مدمج مع إمكانية التوقيع.", "Take Sotto with you": "خذ Sotto معك", "Free on every device. Your account and chats can be linked between your phone and your computer.": "مجاني على كل الأجهزة. يمكنك ربط حسابك ومحادثاتك بين هاتفك وحاسوبك.", "For your device": "لجهازك", "AppImage or .deb · 64-bit": "AppImage أو ‎.deb · 64 بت", "AppImage: make it executable (<code>chmod +x</code>), then run it. The .deb is for Debian and Ubuntu.": "اجعل ملف AppImage قابلًا للتنفيذ (<code dir=\"ltr\">chmod +x</code>) ثم شغّله. حزمة ‎.deb مخصصة لـ Debian وUbuntu.", "Phone and tablet · APK": "هاتف وجهاز لوحي · APK", "Allow “install unknown apps” once. After that, updates arrive inside the app.": "اسمح بخيار «تثبيت التطبيقات المجهولة» مرة واحدة. بعد ذلك تصلك التحديثات داخل التطبيق.", "Download APK": "تنزيل APK", "Windows 10 and 11 · 64-bit": "Windows 10 و11 · 64 بت", "If Windows warns you, choose “More info”, then “Run anyway”.": "إذا ظهر تحذير من Windows فاختر «More info» ثم «Run anyway».", "Installer": "المثبّت", "Portable": "نسخة محمولة", "macOS · Apple Silicon or Intel": "macOS · Apple Silicon أو Intel", "First time: right-click the app and choose “Open”. Not sure which chip? Apple menu → About This Mac.": "في المرة الأولى انقر بزر الفأرة الأيمن على التطبيق واختر «Open». لا تعرف نوع المعالج؟ من قائمة Apple اختر About This Mac.", "iPhone &amp; iPad": "iPhone وiPad", "Web app · no download needed": "تطبيق ويب · بلا تنزيل", "Open Sotto in Safari, tap Share, then “Add to Home Screen”. It opens like an app.": "افتح Sotto في Safari ثم اضغط Share ثم «Add to Home Screen». سيفتح كأي تطبيق.", "Open web app": "افتح تطبيق الويب", "Install web app": "ثبّت تطبيق الويب", "Any browser": "أي متصفح", "Nothing to install. To link a new device with your account, use the Android or desktop app.": "لا حاجة لتثبيت شيء. لربط جهاز جديد بحسابك استخدم تطبيق Android أو تطبيق سطح المكتب.", "Up and running in a minute": "جاهز خلال دقيقة", "No phone number, no email.": "بلا رقم هاتف ولا بريد إلكتروني.", "Choose a name": "اختر اسمًا", "Pick a username and password, or just a display name. Your keys are made on your own device.": "اختر اسم مستخدم وكلمة مرور، أو اسم عرض فقط. تُنشأ مفاتيحك على جهازك أنت.", "Add people": "أضف أشخاصًا", "Share your QR code or handle. Create a group and add or remove members any time.": "شارك رمز QR أو معرّفك. أنشئ مجموعة وأضف الأعضاء أو أزلهم في أي وقت.", "Talk softly": "تحدّث بهدوء", "Chat, call, send photos and files. Back up your recovery code so you can always come back.": "دردش واتصل وأرسل الصور والملفات. احتفظ بنسخة من رمز الاسترداد لتتمكن من العودة دائمًا.", "Good to know": "من المفيد أن تعرف", "Short, honest answers.": "إجابات قصيرة وصريحة.", "Is it really free?": "هل هو مجاني فعلًا؟", "Yes. No ads and no subscription. Sotto runs on free public relay servers, so there is nothing to pay for.": "نعم. بلا إعلانات ولا اشتراك. يعمل Sotto على خوادم ترحيل عامة مجانية، فلا شيء تدفعه.", "Can anyone read my messages?": "هل يستطيع أحد قراءة رسائلي؟", "Messages, files and calls are end-to-end encrypted, so only you and the people you talk to can read them. The relay servers can see technical details such as when a device connects, not what you wrote.": "الرسائل والملفات والمكالمات مشفّرة بين الطرفين، لذا لا يقرؤها إلا أنت ومن تحادثهم. قد ترى خوادم الترحيل تفاصيل تقنية مثل وقت اتصال الجهاز، لا ما كتبته.", "What if I lose my phone?": "ماذا لو فقدت هاتفي؟", "Save your recovery code or recovery file from Profile. With it you can restore your account on a new device. Without it, your account and history cannot be recovered.": "احفظ رمز الاسترداد أو ملف الاسترداد من الملف الشخصي. بهما تستعيد حسابك على جهاز جديد. من دونهما لا يمكن استعادة الحساب ولا السجل.", "Can I use Sotto on my phone and my computer together?": "هل أستخدم Sotto على هاتفي وحاسوبي معًا؟", "Yes. In the Android or desktop app, open Settings → Link a new device and scan the code from the new device. The website can join an account but cannot share one.": "نعم. في تطبيق Android أو سطح المكتب افتح Settings ← Link a new device وامسح الرمز من الجهاز الجديد. يمكن للموقع الانضمام إلى حساب لكنه لا يستطيع مشاركته.", "Windows or Mac says the app is not trusted": "يقول Windows أو Mac إن التطبيق غير موثوق", "The desktop apps are not code-signed yet, which is what triggers the warning. On Windows choose “More info” then “Run anyway”. On Mac right-click the app and choose “Open”.": "تطبيقات سطح المكتب غير موقّعة رقميًا بعد، وهذا سبب التحذير. في Windows اختر «More info» ثم «Run anyway». في Mac انقر بزر الفأرة الأيمن على التطبيق واختر «Open».", "Sotto · end-to-end encrypted · free": "Sotto · تشفير تام بين الطرفين · مجاني", "Continue on web": "تابع على الويب", "Downloads": "التنزيلات", "_title": "Sotto — قلها بهدوء", "_desc": "Sotto تطبيق مراسلة مجاني بتشفير تام بين الطرفين. تابع على الويب أو نزّل تطبيقات Android وWindows وMac وLinux.", "_getApps": "احصل على التطبيقات", "_getFor": "احصل عليه لنظام {os}", "_getIos": "أضِف إلى الشاشة الرئيسية", "_ver": "آخر إصدار لسطح المكتب: #", "_lang": "اللغة"}};
+  var lang = 'en', build = '';
+  var texts = [];
+  (function () {
+    function plain(el) { return Array.prototype.every.call(el.childNodes, function (n) { return n.nodeType === 3 || (n.nodeType === 1 && (n.tagName === 'BR' || n.tagName === 'CODE')); }); }
+    document.body.querySelectorAll('*').forEach(function (el) {
+      if (el.closest('svg,script,select') || el.hasAttribute('data-skip') || el.id === 'ver') return;
+      if (!plain(el)) return;
+      var k = el.innerHTML.trim().replace(/\s+/g, ' ');
+      if (k && (L.bn[k] || L.ar[k])) texts.push({ el: el, key: k, orig: el.innerHTML });
+    });
+  })();
+  var origTitle = document.title, descEl = document.querySelector('meta[name="description"]'), origDesc = descEl ? descEl.content : '';
+  function renderVer() {
+    var d = L[lang] || {}, el = document.getElementById('ver');
+    el.textContent = build ? (d._ver || 'Latest desktop build: #') + build : '';
+  }
+  function setLang(l) {
+    if (l !== 'bn' && l !== 'ar') l = 'en';
+    lang = l; var d = L[l] || null;
+    document.documentElement.lang = l; document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+    texts.forEach(function (t) { t.el.innerHTML = d && d[t.key] ? d[t.key] : t.orig; });
+    document.title = d ? d._title : origTitle; if (descEl) descEl.content = d ? d._desc : origDesc;
+    document.getElementById('lang').value = l; document.getElementById('lang').setAttribute('aria-label', d ? d._lang : 'Language');
+    renderGet(); renderVer();
+    try { localStorage.setItem('sotto_lang', l); } catch (e) {}
+  }
+  document.getElementById('lang').addEventListener('change', function (e) { setLang(e.target.value); });
+  (function () {
+    var q = new URLSearchParams(location.search).get('lang'), saved = null;
+    try { saved = localStorage.getItem('sotto_lang'); } catch (e) {}
+    var nav = ((navigator.languages && navigator.languages[0]) || navigator.language || 'en').toLowerCase();
+    var pick = q || saved || (nav.indexOf('bn') === 0 ? 'bn' : nav.indexOf('ar') === 0 ? 'ar' : 'en');
+    setLang(pick);
+  })();
   // Install button where the browser supports it.
   var deferred = null, pwa = document.getElementById('pwaBtn');
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; pwa.hidden = false; });
@@ -235,7 +287,7 @@
     .then(function (j) {
       if (!j || !j.assets || !j.assets.length) return;
       document.querySelectorAll('a.dl').forEach(function (a) { a.href = 'https://github.com/Abid109/Sotto-releases/releases/' + a.dataset.path; });
-      var m = /Build #(\d+)/.exec(j.body || ''); if (m) document.getElementById('ver').textContent = 'Latest desktop build: #' + m[1];
+      var m = /Build #(\d+)/.exec(j.body || ''); if (m) { build = m[1]; renderVer(); }
     }).catch(function () {});
 })();
 </script>
