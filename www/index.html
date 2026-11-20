@@ -2094,6 +2094,7 @@
       <video id="capVideo" playsinline muted autoplay></video>
       <div id="capCount" class="cap-count hidden"></div>
       <div id="capMsg" class="cap-msg hidden"></div>
+      <button id="capNative" class="cap-btn primary hidden" type="button" style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%)">Use phone camera app</button>
     </div>
     <div id="capCamBar" class="cap-bar">
       <button id="capGallery" class="cap-btn" type="button">Gallery</button>
@@ -2111,6 +2112,7 @@
       <button id="scanSend" class="cap-btn primary" type="button">Send PDF</button>
     </div>
     <input id="capFile" type="file" accept="image/*" multiple class="hidden" />
+    <input id="capNativeFile" type="file" accept="image/*" capture="environment" class="hidden" />
   </div>
 
   <!-- PDF viewer -->
@@ -9511,21 +9513,96 @@
         const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId + '|' + tempPub)));
         return String(((h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3]) >>> 0) % 10000).padStart(4, '0');
       }
-      // Signed-in phone: encrypt the identity for the new phone whose code was scanned, and publish it
+      // Chat list + recent text history, so the new phone is not empty after linking (media is not moved).
+      function buildLinkSnapshot(maxMsgs) {
+        const uid = state.identity.userId;
+        const store = loadLocalStore();
+        const rooms = {};
+        for (const [id, r] of Object.entries(store.rooms || {})) if ((r.memberIds || []).includes(uid)) rooms[id] = r;
+        const need = new Set([uid]);
+        for (const r of Object.values(rooms)) for (const m of r.memberIds || []) need.add(m);
+        for (const id of Object.keys(store.contacts || {})) need.add(id);
+        const users = {};
+        for (const id of need) if (store.users?.[id]) users[id] = store.users[id];
+        const messages = {};
+        if (maxMsgs > 0) {
+          for (const id of Object.keys(rooms)) {
+            const arr = (store.messages?.[id] || []).filter((m) => m.kind === 'text' && !m.deleted && (m.ciphertext || '').length < 4000).slice(-maxMsgs);
+            if (arr.length) messages[id] = arr;
+          }
+        }
+        const snap = { v: 1, t: Date.now(), rooms, contacts: store.contacts || {}, users, messages, deletedRooms: store.deletedRooms || {}, removedContacts: store.removedContacts || {} };
+        // large strings (photos used as avatars) are dropped to keep the transfer small
+        return JSON.parse(JSON.stringify(snap, (k, v) => (typeof v === 'string' && v.length > 8000 ? '' : v)));
+      }
+      const LINK_CHUNK = 40000, LINK_MAX_CHARS = 700000;
+      async function sealLinkSnapshot(key, sessionId) {
+        const aad = new TextEncoder().encode('sotto-link-data|' + sessionId);
+        for (const n of [300, 80, 20, 0]) {
+          const raw = new TextEncoder().encode(JSON.stringify(buildLinkSnapshot(n)));
+          let body = raw, c = '';
+          try { const z = await gz(raw, 'in'); if (z && z.length < raw.length) { body = z; c = 'gz'; } } catch {}
+          const iv = crypto.getRandomValues(new Uint8Array(12));
+          const d = b2b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, body)));
+          if (d.length <= LINK_MAX_CHARS || n === 0) {
+            const chunks = [];
+            for (let i = 0; i < d.length; i += LINK_CHUNK) chunks.push(d.slice(i, i + LINK_CHUNK));
+            return { iv: b2b64(iv), c, chunks };
+          }
+        }
+        return null;
+      }
+      async function openLinkSnapshot(key, sessionId, meta, parts) {
+        const aad = new TextEncoder().encode('sotto-link-data|' + sessionId);
+        let body = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b642b(meta.iv), additionalData: aad }, key, b642b(parts.join(''))));
+        if (meta.c === 'gz') body = await gz(body, 'out');
+        const snap = JSON.parse(new TextDecoder().decode(body));
+        return snap && snap.v === 1 ? snap : null;
+      }
+      // Merge a transferred snapshot into this browser's stored chats (before the first start of the linked account).
+      function mergeLinkSnapshot(snap, uid) {
+        const store = readLocalStore();
+        for (const [id, r] of Object.entries(snap.rooms || {})) {
+          if (!r || !Array.isArray(r.memberIds) || !r.memberIds.includes(uid)) continue;
+          const cur = store.rooms[id];
+          if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) store.rooms[id] = r;
+        }
+        for (const [id, u] of Object.entries(snap.users || {})) if (u && !store.users[id]) store.users[id] = u;
+        for (const [id, u] of Object.entries(snap.contacts || {})) if (u && !store.contacts[id]) store.contacts[id] = u;
+        for (const [id, t] of Object.entries(snap.deletedRooms || {})) store.deletedRooms[id] = Math.max(store.deletedRooms[id] || 0, t || 0);
+        for (const [id, t] of Object.entries(snap.removedContacts || {})) store.removedContacts[id] = Math.max(store.removedContacts[id] || 0, t || 0);
+        for (const [rid, arr] of Object.entries(snap.messages || {})) {
+          if (!store.rooms[rid]) continue;
+          const have = new Set((store.messages[rid] || []).map((m) => m.id));
+          const add = (arr || []).filter((m) => m && m.id && !have.has(m.id));
+          if (add.length) store.messages[rid] = [...(store.messages[rid] || []), ...add].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        }
+        writeLocalStore(store);
+      }
+      // Signed-in phone: encrypt the identity (and the chat list) for the new phone whose code was scanned, and publish it
       async function sendLinkBundle(req, mesh) {
         if (!state.identity) throw new Error('Sign in first.');
         const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
         const apub = u8ToB64Url(new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey)));
         const key = await linkKey(eph.privateKey, req.tempPub);
+        let snapMeta = null, chunks = [];
+        try {
+          const sealed = await sealLinkSnapshot(key, req.sessionId);
+          if (sealed) { snapMeta = { n: sealed.chunks.length, iv: sealed.iv, c: sealed.c }; chunks = sealed.chunks; }
+        } catch { /* chats could not be packed: the account still links */ }
+        for (let i = 0; i < chunks.length; i++) {
+          if (!mesh.publish(`${linkTopic(req.sessionId)}/${i}`, { type: 'link:chunk', sessionId: req.sessionId, i, d: chunks[i] }, true)) throw new Error('Could not reach the relay.');
+          await new Promise((r) => setTimeout(r, 120));
+        }
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const aad = new TextEncoder().encode('sotto-link|' + req.sessionId);
-        const bundle = JSON.stringify({ identity: state.identity, ts: Date.now() });
+        const bundle = JSON.stringify({ identity: state.identity, ts: Date.now(), snap: snapMeta });
         const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(bundle));
         const msg = { type: 'link:bundle', sessionId: req.sessionId, apub, iv: b2b64(iv), ct: b2b64(new Uint8Array(ct)) };
         if (!mesh.publish(linkTopic(req.sessionId), msg, true)) throw new Error('Could not reach the relay.');
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 2500 + chunks.length * 150));
       }
-      // New phone: decrypt a bundle, returns the identity
+      // New phone: decrypt a bundle, returns { id, key, snap }
       async function openLinkBundle(msg, req) {
         if (!msg || msg.type !== 'link:bundle' || msg.sessionId !== req.sessionId || typeof msg.apub !== 'string') throw new Error('Not for this session.');
         const pk = b64UrlToU8(msg.apub);
@@ -9536,7 +9613,7 @@
         const out = JSON.parse(new TextDecoder().decode(pt));
         const id = out?.identity;
         if (!id || !id.userId || !id.ecdhPrivateKey || !id.ecdsaPrivateKey || !id.handle) throw new Error('Bad identity.');
-        return id;
+        return { id, key, snap: out.snap && out.snap.n > 0 && out.snap.n < 100 ? out.snap : null };
       }
 
       // New phone: sign-in screen > "Link from another phone". Shows the orange QR and waits for the main phone.
@@ -9588,20 +9665,39 @@
               mesh = m;
               await m.connect(5000, 1000);
               if (done) { m.close(); return; }
+              const chunkParts = {};
+              const base = linkTopic(req.sessionId);
               m.onMessage = async (t, pl) => {
-                if (done || t !== linkTopic(req.sessionId) || !pl) return;
+                if (done || !pl || !t.startsWith(base)) return;
                 let msg; try { msg = JSON.parse(pl); } catch { return; }
-                if (msg?.type !== 'link:bundle') return;
+                if (msg?.type === 'link:chunk' && t !== base) {
+                  if (msg.sessionId === req.sessionId && Number.isInteger(msg.i) && typeof msg.d === 'string' && msg.i >= 0 && msg.i < 100) chunkParts[msg.i] = msg.d;
+                  return;
+                }
+                if (t !== base || msg?.type !== 'link:bundle') return;
                 try {
-                  const id = await openLinkBundle(msg, req);
+                  const { id, key, snap } = await openLinkBundle(msg, req);
                   done = true; status.dataset.waiting = '';
+                  status.textContent = snap ? 'Receiving your chats…' : 'Linked. Opening your account…';
+                  if (snap) {
+                    const t0 = Date.now();
+                    while (Date.now() - t0 < 20000 && Object.keys(chunkParts).length < snap.n) await new Promise((r) => setTimeout(r, 200));
+                    try {
+                      if (Object.keys(chunkParts).length === snap.n) {
+                        const parts = []; for (let i = 0; i < snap.n; i++) parts.push(chunkParts[i]);
+                        const data = await openLinkSnapshot(key, req.sessionId, snap, parts);
+                        if (data) mergeLinkSnapshot(data, id.userId);
+                      }
+                    } catch {}
+                  }
                   status.textContent = 'Linked. Opening your account…';
-                  try { m.publish(linkTopic(req.sessionId), '', true); } catch {}
+                  try { m.publish(base, '', true); for (let i = 0; i < (snap?.n || 0); i++) m.publish(`${base}/${i}`, '', true); } catch {}
                   safeStorage.set(IDENTITY_KEY, JSON.stringify(id));
-                  setTimeout(() => { stop(); location.reload(); }, 400);
+                  setTimeout(() => { stop(); location.reload(); }, 600);
                 } catch { /* not for us: keep waiting */ }
               };
               m.subscribe(linkTopic(req.sessionId));
+              m.subscribe(linkTopic(req.sessionId) + '/+');
               status.dataset.waiting = '1';
               status.textContent = 'Waiting for your main phone…';
             } catch {
@@ -11669,22 +11765,47 @@
         cap.stream = null;
         try { $('capVideo').srcObject = null; } catch {}
       }
+      let capStartSeq = 0;
       async function capStartStream() {
         capStopStream();
-        $('capMsg').classList.add('hidden');
+        const seq = ++capStartSeq;
+        const msg = $('capMsg'); msg.classList.add('hidden');
+        $('capNative').classList.add('hidden');
         if (!navigator.mediaDevices?.getUserMedia) { capNoCamera('The camera needs a secure connection (https).'); return; }
-        try {
-          let st;
-          try { st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: cap.facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }); }
-          catch { st = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
-          if ($('capOverlay').classList.contains('hidden')) { st.getTracks().forEach(t => t.stop()); return; }
-          cap.stream = st;
-          const v = $('capVideo'); v.srcObject = st; await v.play().catch(() => {});
-        } catch (e) {
-          capNoCamera(e && e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow it in your settings, or pick from the gallery.' : 'Could not open the camera. You can pick from the gallery instead.');
+        // Phones differ a lot: try a sharp back/front camera first, then looser settings, then any camera.
+        const tries = [
+          { video: { facingMode: { ideal: cap.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+          { video: { facingMode: { ideal: cap.facing } }, audio: false },
+          { video: true, audio: false }
+        ];
+        let st = null, lastErr = null;
+        for (const c of tries) {
+          try { st = await navigator.mediaDevices.getUserMedia(c); break; }
+          catch (e) { lastErr = e; if (e && e.name === 'NotAllowedError') break; }
         }
+        if (seq !== capStartSeq || $('capOverlay').classList.contains('hidden')) { st?.getTracks().forEach(t => t.stop()); return; }
+        if (!st) {
+          capNoCamera(lastErr && lastErr.name === 'NotAllowedError' ? 'Camera permission was denied. Allow Camera for Sotto in your phone settings, or use the phone camera app below.' : 'Could not open the camera. Close other apps that use it, or use the phone camera app below.');
+          return;
+        }
+        cap.stream = st;
+        for (const t of st.getVideoTracks()) t.onended = () => { if (cap.stream === st && !$('capOverlay').classList.contains('hidden')) setTimeout(capStartStream, 400); };
+        const v = $('capVideo'); v.srcObject = st;
+        try { await v.play(); } catch {}
+        // Some WebViews hand over a stream that never shows a picture: offer a way out instead of a black screen.
+        setTimeout(() => {
+          if (seq === capStartSeq && cap.stream === st && !v.videoWidth && !$('capOverlay').classList.contains('hidden')) {
+            capNoCamera('The camera did not start. Tap Flip to try the other camera, or use the phone camera app below.');
+          }
+        }, 5000);
       }
-      function capNoCamera(text) { const m = $('capMsg'); m.textContent = text; m.classList.remove('hidden'); }
+      // Coming back from another app or the permission dialog often leaves the preview frozen: restart it.
+      document.addEventListener('visibilitychange', () => {
+        if ($('capOverlay').classList.contains('hidden')) return;
+        if (document.hidden) { if (!$('capCamView').classList.contains('hidden')) capStopStream(); }
+        else if (!$('capCamView').classList.contains('hidden')) capStartStream();
+      });
+      function capNoCamera(text) { const m = $('capMsg'); m.textContent = text; m.classList.remove('hidden'); $('capNative').classList.remove('hidden'); }
       function capClose() {
         capStopStream();
         $('capOverlay').classList.add('hidden');
@@ -11722,7 +11843,7 @@
       }
       async function capShutter() {
         const frame = grabFrame();
-        if (!frame) return showNotice('Camera is not ready yet.');
+        if (!frame) return showNotice('Camera is not ready yet. Wait a second, or tap Flip.');
         if (cap.mode === 'scan') {
           cap.pages.push({ src: shrinkCanvas(frame, SCAN_MAX_DIM), rot: 0, filter: 'enh' });
           $('capCount').textContent = cap.pages.length + (cap.pages.length === 1 ? ' page' : ' pages');
@@ -11874,6 +11995,8 @@
       $('capShutter').onclick = () => capShutter();
       $('capFlip').onclick = () => { cap.facing = cap.facing === 'environment' ? 'user' : 'environment'; capStartStream(); };
       $('capGallery').onclick = () => $('capFile').click();
+      $('capNative').onclick = () => $('capNativeFile').click();
+      $('capNativeFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) capFromFiles(fs); };
       $('capFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) capFromFiles(fs); };
       $('capDone').onclick = () => { capStopStream(); renderScanReview(); };
       $('capRetake').onclick = () => { cap.shot = null; capShow('cam'); };
