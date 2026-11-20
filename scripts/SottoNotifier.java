@@ -288,6 +288,21 @@ final class SottoNotifier {
     try { NotificationManagerCompat.from(c).cancel(PUSH_MSG_ID); } catch (Exception ignored) { }
   }
 
+  // "Delete account": forget notification history and queued sends, remove shown notifications, stop the background service.
+  static void wipeAll(Context c) {
+    try {
+      SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+      SharedPreferences.Editor ed = sp.edit();
+      for (String k : new java.util.ArrayList<String>(sp.getAll().keySet())) {
+        if (k.startsWith("h_") || k.startsWith("t_") || k.startsWith("g_")) ed.remove(k);
+      }
+      ed.apply();
+    } catch (Exception ignored) { }
+    try { NotificationManagerCompat.from(c).cancelAll(); } catch (Exception ignored) { }
+    try { SottoOutboxJob.update(c, 0); } catch (Exception ignored) { }
+    try { SottoService.stop(c); } catch (Exception ignored) { }
+  }
+
   static void cancelCall(Context c, String room) {
     NotificationManagerCompat.from(c).cancel(idFor("call:" + room));
   }
