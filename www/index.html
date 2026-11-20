@@ -4,17 +4,23 @@
   <meta charset="UTF-8" />
   <script>
     /* Website visitors who are new here see the home page first (downloads + "Continue on web").
-       Never in the Android/desktop apps, the installed web app, with an invite link, or once they have an account or chose "Continue on web". */
+       Also after 30 days away, even for someone who has an account.
+       Never in the Android/desktop apps, the installed web app, with an invite link, or once they chose "Continue on web". */
     (function () {
       try {
-        var l = location;
-        if ((l.protocol !== 'https:' && l.protocol !== 'http:') || l.hostname === 'localhost' || l.hostname === '127.0.0.1') return;
-        if (l.search || l.hash) return;
-        if (window.SottoAndroid || window.SottoAuth || window.sottoDesktop || window.Capacitor || /Electron/i.test(navigator.userAgent)) return;
-        if (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: minimal-ui)').matches)) return;
-        if (navigator.standalone) return;
-        if (localStorage.getItem('sotto_web_entered') || localStorage.getItem('sotto_identity_v1')) return;
-        l.replace('welcome.html');
+        var l = location, DAY30 = 30 * 24 * 60 * 60 * 1000, now = Date.now(), last = 0;
+        try { last = parseInt(localStorage.getItem('sotto_last_seen'), 10) || 0; } catch (e) {}
+        var mark = function () { try { localStorage.setItem('sotto_last_seen', String(Date.now())); } catch (e) {} };
+        var onWeb = (l.protocol === 'https:' || l.protocol === 'http:') && l.hostname !== 'localhost' && l.hostname !== '127.0.0.1';
+        var isApp = window.SottoAndroid || window.SottoAuth || window.sottoDesktop || window.Capacitor || /Electron/i.test(navigator.userAgent) || navigator.standalone ||
+          (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: minimal-ui)').matches));
+        var away = !!last && now - last > DAY30;
+        var go = onWeb && !isApp && !(l.search || l.hash) &&
+          (away || !(localStorage.getItem('sotto_web_entered') || localStorage.getItem('sotto_identity_v1')));
+        if (go) { l.replace('welcome.html'); return; }
+        mark();
+        // Keep the "last seen" time fresh while the page is used, so only a real 30-day gap sends someone back to the home page.
+        document.addEventListener('visibilitychange', mark); window.addEventListener('pagehide', mark);
       } catch (e) {}
     })();
   </script>
