@@ -2,6 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    /* Website visitors who are new here see the home page first (downloads + "Continue on web").
+       Never in the Android/desktop apps, the installed web app, with an invite link, or once they have an account or chose "Continue on web". */
+    (function () {
+      try {
+        var l = location;
+        if ((l.protocol !== 'https:' && l.protocol !== 'http:') || l.hostname === 'localhost' || l.hostname === '127.0.0.1') return;
+        if (l.search || l.hash) return;
+        if (window.SottoAndroid || window.SottoAuth || window.sottoDesktop || window.Capacitor || /Electron/i.test(navigator.userAgent)) return;
+        if (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: minimal-ui)').matches)) return;
+        if (navigator.standalone) return;
+        if (localStorage.getItem('sotto_web_entered') || localStorage.getItem('sotto_identity_v1')) return;
+        l.replace('welcome.html');
+      } catch (e) {}
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no" />
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#09090b" />
@@ -1848,6 +1864,7 @@
       <div class="brand-lockup">
         <span class="brand">Sotto</span>
       </div>
+      <a id="appsLink" class="hidden" href="welcome.html" style="margin-left:auto;margin-right:10px;font-size:12px;font-weight:600;color:inherit;opacity:.7;text-decoration:none">Apps &amp; downloads</a>
       <button id="setupSettingsBtn" class="btn-icon" type="button" aria-label="Settings" title="App Settings">
         <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
       </button>
@@ -7622,6 +7639,7 @@
       window.__sottoAuthRes = (id, ok) => { const f = lockWait[id]; if (f) { delete lockWait[id]; f(Boolean(ok)); } };
       // The plain website/PWA can join an account (scan a link code on the sign-in screen) but cannot hand its account out.
       const isBrowserOnly = () => !(window.SottoAndroid || window.SottoAuth || window.Capacitor?.isNativePlatform?.() || window.sottoDesktop);
+      if (isBrowserOnly()) $('appsLink').classList.remove('hidden');
       function requirePhoneLock(reason, force = false) {
         return new Promise((resolve) => {
           const b = window.SottoAuth;
