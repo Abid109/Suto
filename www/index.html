@@ -2041,7 +2041,7 @@
               </span>
             </button>
           </div>
-          <input id="mediaInput" type="file" accept="image/*,video/*" class="hidden" />
+          <input id="mediaInput" type="file" accept="image/*,video/*" multiple class="hidden" />
           <input id="fileInput" type="file" class="hidden" />
           <div id="replyBar" class="reply-bar hidden">
             <div class="reply-bar-info">
@@ -2129,6 +2129,26 @@
     <input id="capNativeFile" type="file" accept="image/*" capture="environment" class="hidden" />
   </div>
 
+  <!-- Photo tray (several photos, edit, captions, send together) -->
+  <div id="photoTray" class="cap-overlay hidden" style="z-index:92">
+    <div class="cap-head">
+      <button id="trClose" class="cap-btn" type="button" aria-label="Discard">&#10005;</button>
+      <div id="trTitle" class="cap-title">Photo</div>
+      <button id="trSend" class="cap-btn primary" type="button">Send</button>
+    </div>
+    <div class="cap-stage"><canvas id="trCanvas" style="max-width:100%;max-height:100%"></canvas></div>
+    <div class="pe-opts" id="trTools" style="padding:8px 12px;min-height:0">
+      <button class="cap-btn" type="button" data-t="crop">Crop</button>
+      <button class="cap-btn" type="button" data-t="draw">Draw</button>
+      <button class="cap-btn" type="button" data-t="text">Text &amp; emoji</button>
+      <button class="cap-btn" type="button" data-t="look">Filters</button>
+      <button class="cap-btn" type="button" data-t="del">Delete</button>
+    </div>
+    <div style="padding:6px 12px;background:rgba(0,0,0,0.5)"><input id="trCaption" type="text" maxlength="500" placeholder="Add a caption…" style="width:100%;height:40px;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#FAFAFA;font-size:14px" /></div>
+    <div id="trStrip" style="display:flex;align-items:center;gap:8px;overflow-x:auto;padding:8px 12px calc(10px + env(safe-area-inset-bottom, 0px));background:rgba(0,0,0,0.5);flex-shrink:0"></div>
+    <input id="trFile" type="file" accept="image/*" multiple class="hidden" />
+  </div>
+
   <!-- Page editor (crop, sign, text) -->
   <div id="pgEdit" class="cap-overlay hidden" style="z-index:95">
     <div class="cap-head">
@@ -2140,6 +2160,7 @@
     <div id="peOpts" class="pe-opts"></div>
     <div id="peTabs" class="cap-bar" style="padding-top:8px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px))">
       <button class="cap-btn" type="button" data-m="crop">Crop</button>
+      <button class="cap-btn" type="button" data-m="draw">Draw</button>
       <button class="cap-btn" type="button" data-m="sign">Sign</button>
       <button class="cap-btn" type="button" data-m="text">Text</button>
       <button class="cap-btn" type="button" data-m="look">Look</button>
@@ -6684,7 +6705,8 @@
           setPendingUpload(room.id, up, 35, 'Encrypting…');
 
           const inp = $('msgInput');
-          const caption = extra?.noCaption ? '' : inp.value.trim();
+          const ownCaption = extra && typeof extra.caption === 'string';
+          const caption = extra?.noCaption ? '' : (ownCaption ? extra.caption.trim() : inp.value.trim());
           const aad = `${room.id}:${state.identity.userId}:${room.keyVersion}`;
           const frame = encodeAttachmentFrame({
             fileName,
@@ -6709,14 +6731,14 @@
           };
 
           if (localOnly(room.id)) {
-            if (!extra?.noCaption) inp.value = '';
+            if (!extra?.noCaption && !ownCaption) inp.value = '';
             clearReplyTarget();
             resizeMsgInput();
             await deliverOfflineMessage(msg);
             return;
           }
           const how = publishMessage(msg);
-          if (!extra?.noCaption) inp.value = '';
+          if (!extra?.noCaption && !ownCaption) inp.value = '';
           clearReplyTarget();
           resizeMsgInput();
           if (how === 'queued') showNotice('No connection: it will send when you are back online'); else trackSocketDrain(msg.id);
@@ -11986,9 +12008,9 @@
       }
       function autoStop() { clearInterval(autoScan.timer); autoScan.timer = null; autoScan.last = null; autoScan.stable = 0; autoDrawQuad(null); }
       // A page keeps the full original picture (orig) and the crop corners (quad), so the crop can always be adjusted later.
-      function makePage(frame, q) {
+      function makePage(frame, q, filter) {
         const orig = shrinkCanvas(frame, 2200);
-        return { orig, quad: q || null, src: q ? warpQuad(orig, q) : orig, rot: 0, filter: 'enh', marks: [] };
+        return { orig, quad: q || null, src: q ? warpQuad(orig, q) : orig, rot: 0, filter: filter || 'enh', marks: [], photo: filter === 'orig' };
       }
       function autoCapturePage(frame, q) {
         cap.pages.push(makePage(frame, q));
@@ -12078,7 +12100,18 @@
         x.translate(w / 2, h / 2); x.rotate(rot * Math.PI / 180);
         const dw = Math.round(sw * r), dh = Math.round(sh * r);
         x.drawImage(pg.src, -dw / 2, -dh / 2, dw, dh);
+        x.setTransform(1, 0, 0, 1, 0, 0);
         if (pg.filter === 'orig') return c;
+        if (pg.filter === 'vivid' || pg.filter === 'gray') {
+          const im2 = x.getImageData(0, 0, w, h), q2 = im2.data;
+          for (let i = 0; i < q2.length; i += 4) {
+            const l = (q2[i] * 77 + q2[i + 1] * 150 + q2[i + 2] * 29) >> 8;
+            if (pg.filter === 'gray') { q2[i] = q2[i + 1] = q2[i + 2] = l; continue; }
+            for (let j = 0; j < 3; j++) { const v = (l + (q2[i + j] - l) * 1.35 - 128) * 1.1 + 128; q2[i + j] = v < 0 ? 0 : v > 255 ? 255 : v; }
+          }
+          x.putImageData(im2, 0, 0);
+          return c;
+        }
         x.setTransform(1, 0, 0, 1, 0, 0);
         const im = x.getImageData(0, 0, w, h), d = im.data;
         const hist = new Uint32Array(256);
@@ -12111,7 +12144,7 @@
           const mw = m.w * W, mh = mw * (m.c.height / m.c.width);
           x.save(); x.translate(m.cx * W, m.cy * H); x.rotate(m.rot || 0);
           x.drawImage(m.c, -mw / 2, -mh / 2, mw, mh);
-          if (i === selIdx) { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = '#2563EB'; x.strokeRect(-mw / 2 - 4, -mh / 2 - 4, mw + 8, mh + 8); }
+          if (i === selIdx && !m.ink) { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = '#2563EB'; x.strokeRect(-mw / 2 - 4, -mh / 2 - 4, mw + 8, mh + 8); }
           x.restore();
         });
       }
@@ -12131,7 +12164,7 @@
       const SIG_KEY = 'sotto_signatures_v1';
       const loadSigs = () => { try { const a = JSON.parse(localStorage.getItem(SIG_KEY) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.startsWith('data:image/png')) : []; } catch { return []; } };
       const saveSigs = (a) => { try { localStorage.setItem(SIG_KEY, JSON.stringify(a.slice(0, 6))); } catch {} };
-      const pe = { pg: null, mode: 'crop', q: null, base: null, sel: -1, drag: null, onDone: null };
+      const pe = { pg: null, mode: 'crop', q: null, base: null, sel: -1, drag: null, onDone: null, pen: { color: '#EF4444', size: 4 } };
       function peDisplayCanvas() {
         const cv = $('peCanvas');
         if (pe.mode === 'crop') {
@@ -12163,6 +12196,9 @@
         } else if (pe.mode === 'sign' || pe.mode === 'text') {
           if (pe.mode === 'sign') btn('+ Signature', () => peSigSheet());
           else {
+            const em = document.createElement('div'); em.style.cssText = 'width:100%;display:flex;flex-wrap:wrap;gap:6px;justify-content:center';
+            for (const e of ['😀', '😂', '😍', '😎', '👍', '🔥', '❤️', '🎉', '😮', '🙏', '💯', '✅']) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.style.cssText = 'font-size:20px;padding:0 8px'; b.textContent = e; b.onclick = () => peAddMark(textCanvas(e, '#000000'), 0.5, 0.5, 0.22); em.appendChild(b); }
+            box.appendChild(em);
             const inp = document.createElement('input'); inp.type = 'text'; inp.id = 'peTextInp'; inp.placeholder = 'Type text'; inp.maxLength = 120; box.appendChild(inp);
             const col = document.createElement('select'); col.id = 'peTextCol'; col.className = 'cap-btn';
             for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8'], ['Red', '#DC2626'], ['Green', '#15803D']]) { const o = document.createElement('option'); o.value = v; o.textContent = n; col.appendChild(o); }
@@ -12180,15 +12216,23 @@
           } else if (pg.marks.length) {
             const t = document.createElement('div'); t.style.cssText = 'width:100%;text-align:center;font-size:12px;opacity:.8'; t.textContent = 'Tap a mark to move, resize or delete it'; box.appendChild(t);
           }
+        } else if (pe.mode === 'draw') {
+          const ink = pe.pen;
+          for (const [n, v] of [['White', '#FFFFFF'], ['Black', '#111111'], ['Red', '#EF4444'], ['Yellow', '#FACC15'], ['Blue', '#3B82F6'], ['Green', '#22C55E']]) {
+            const b = btn('', () => { ink.color = v; peOpts(); }, ink.color === v); b.style.cssText = 'width:34px;min-width:34px;padding:0;border-radius:50%;background:' + v + ';border:3px solid ' + (ink.color === v ? '#2563EB' : 'rgba(255,255,255,0.5)'); b.setAttribute('aria-label', n);
+          }
+          const r = document.createElement('input'); r.type = 'range'; r.min = '1'; r.max = '10'; r.value = String(ink.size); r.setAttribute('aria-label', 'Pen size'); r.oninput = () => { ink.size = +r.value; }; box.appendChild(r);
+          btn('Undo', () => peInkUndo());
         } else {
-          for (const [k, l] of [['orig', 'Original'], ['enh', 'Clean'], ['bw', 'Black & white']]) btn(l, () => { pg.filter = k; pe.base = null; peOpts(); peDisplayCanvas(); }, pg.filter === k);
+          const kinds = pg.photo ? [['orig', 'Original'], ['vivid', 'Vivid'], ['gray', 'Mono'], ['enh', 'Clean']] : [['orig', 'Original'], ['enh', 'Clean'], ['bw', 'Black & white']];
+          for (const [k, l] of kinds) btn(l, () => { pg.filter = k; pe.base = null; peOpts(); peDisplayCanvas(); }, pg.filter === k);
           btn('Rotate ↻', () => { rotatePage(pg); pe.base = null; peDisplayCanvas(); });
         }
       }
       function peSetMode(m) {
         if (pe.mode === 'crop' && m !== 'crop') peApplyCrop();
         pe.mode = m; pe.sel = -1; pe.base = null;
-        if (m === 'crop') pe.q = (pe.pg.quad || [[0.03, 0.03], [0.97, 0.03], [0.97, 0.97], [0.03, 0.97]]).map(p => p.slice());
+        if (m === 'crop') pe.q = (pe.pg.quad || (pe.pg.photo ? [[0, 0], [1, 0], [1, 1], [0, 1]] : [[0.03, 0.03], [0.97, 0.03], [0.97, 0.97], [0.03, 0.97]])).map(p => p.slice());
         for (const b of $('peTabs').children) b.classList.toggle('on', b.dataset.m === m);
         peOpts(); peDisplayCanvas();
       }
@@ -12201,6 +12245,31 @@
         if (quadArea(q) < 0.01) { showNotice('That crop is too small. Pick a larger area.'); return; }
         pg.quad = full ? null : q.map(p => p.slice());
         pg.src = pg.quad ? warpQuad(pg.orig, pg.quad) : pg.orig;
+      }
+      function peInk() {
+        let m = pe.pg.marks.find(k => k.ink);
+        if (!m) {
+          const [pw, ph] = pageDims(pe.pg), r = Math.min(1, 1800 / Math.max(pw, ph));
+          const c = document.createElement('canvas'); c.width = Math.max(2, Math.round(pw * r)); c.height = Math.max(2, Math.round(ph * r));
+          m = { c, cx: 0.5, cy: 0.5, w: 1, rot: 0, ink: true, strokes: [] };
+          pe.pg.marks.unshift(m);
+        }
+        return m;
+      }
+      function inkStroke(x, st) {
+        x.strokeStyle = st.color; x.fillStyle = st.color; x.lineWidth = st.width; x.lineCap = x.lineJoin = 'round';
+        const p = st.pts;
+        if (p.length === 1) { x.beginPath(); x.arc(p[0][0], p[0][1], st.width / 2, 0, 7); x.fill(); return; }
+        x.beginPath(); x.moveTo(p[0][0], p[0][1]);
+        for (let i = 1; i < p.length - 1; i++) x.quadraticCurveTo(p[i][0], p[i][1], (p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2);
+        x.lineTo(p[p.length - 1][0], p[p.length - 1][1]); x.stroke();
+      }
+      function peInkUndo() {
+        const m = pe.pg.marks.find(k => k.ink); if (!m || !m.strokes.length) return;
+        m.strokes.pop();
+        const x = m.c.getContext('2d'); x.clearRect(0, 0, m.c.width, m.c.height);
+        for (const st of m.strokes) inkStroke(x, st);
+        peDisplayCanvas();
       }
       function peAddMark(c, cx, cy, w) {
         const m = { c, cx, cy, w, rot: 0 };
@@ -12265,7 +12334,8 @@
       }
       function openPageEditor(pg, mode, onDone) {
         pe.pg = pg; pe.onDone = onDone; $('pgEdit').classList.remove('hidden'); overlayOpened(peClose);
-        pe.snapshot = { quad: pg.quad && pg.quad.map(p => p.slice()), src: pg.src, rot: pg.rot, filter: pg.filter, marks: pg.marks.map(m => ({ ...m })) };
+        const cloneC = (c) => { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; n.getContext('2d').drawImage(c, 0, 0); return n; };
+        pe.snapshot = { quad: pg.quad && pg.quad.map(p => p.slice()), src: pg.src, rot: pg.rot, filter: pg.filter, marks: pg.marks.map(m => m.ink ? { ...m, c: cloneC(m.c), strokes: m.strokes.slice() } : { ...m }) };
         pe.mode = ''; peSetMode(mode || 'crop');
       }
       $('peDone').onclick = () => { if (pe.mode === 'crop') peApplyCrop(); pe.snapshot = null; peClose(); };
@@ -12285,9 +12355,15 @@
             let bi = -1, bd = 1e9;
             pe.q.forEach((p, i) => { const d = Math.hypot((p[0] - f[0]) * r.width, (p[1] - f[1]) * r.height); if (d < bd) { bd = d; bi = i; } });
             if (bd < 56) { pe.drag = { i: bi }; cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+          } else if (pe.mode === 'draw') {
+            const m = peInk();
+            const st = { color: pe.pen.color, width: Math.max(2, Math.max(m.c.width, m.c.height) * (0.003 + pe.pen.size * 0.0028)), pts: [[f[0] * m.c.width, f[1] * m.c.height]] };
+            pe.drag = { stroke: st, m }; cv.setPointerCapture(e.pointerId);
+            inkStroke(m.c.getContext('2d'), st); peDisplayCanvas(); e.preventDefault();
           } else if (pe.mode === 'sign' || pe.mode === 'text') {
             const W = cv.width, H = cv.height; let hit = -1;
             for (let i = pe.pg.marks.length - 1; i >= 0; i--) {
+              if (pe.pg.marks[i].ink) continue;
               const m = pe.pg.marks[i], mw = m.w * W, mh = mw * (m.c.height / m.c.width);
               const dx = f[0] * W - m.cx * W, dy = f[1] * H - m.cy * H, a = -(m.rot || 0);
               const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
@@ -12301,11 +12377,15 @@
         };
         cv.onpointermove = (e) => {
           if (!pe.drag) return; const f = frac(e);
-          if (pe.mode === 'crop') { pe.q[pe.drag.i] = [Math.min(1, Math.max(0, f[0])), Math.min(1, Math.max(0, f[1]))]; }
+          if (pe.drag.stroke) {
+            const st = pe.drag.stroke, c = pe.drag.m.c, pt = [f[0] * c.width, f[1] * c.height], x = c.getContext('2d');
+            const last = st.pts[st.pts.length - 1]; st.pts.push(pt);
+            x.strokeStyle = st.color; x.lineWidth = st.width; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(last[0], last[1]); x.lineTo(pt[0], pt[1]); x.stroke();
+          } else if (pe.mode === 'crop') { pe.q[pe.drag.i] = [Math.min(1, Math.max(0, f[0])), Math.min(1, Math.max(0, f[1]))]; }
           else { pe.drag.m.cx = Math.min(1, Math.max(0, f[0] + pe.drag.ox)); pe.drag.m.cy = Math.min(1, Math.max(0, f[1] + pe.drag.oy)); }
           peDisplayCanvas();
         };
-        cv.onpointerup = cv.onpointercancel = () => { pe.drag = null; };
+        cv.onpointerup = cv.onpointercancel = () => { if (pe.drag?.stroke) { pe.drag.m.strokes.push(pe.drag.stroke); } pe.drag = null; };
       })();
 
       function renderScanReview() {
@@ -12330,6 +12410,85 @@
           grid.appendChild(card);
         });
       }
+
+      // ---- Photo tray: take or pick several photos, edit and caption each, send them together ----
+      const tray = { pages: [], idx: 0, room: null };
+      function trayOpen() {
+        if (!$('photoTray').classList.contains('hidden')) return true;
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room || guardBlocked(room)) return false;
+        tray.room = room.id; tray.pages = []; tray.idx = 0; cap.room = room.id; cap.mode = 'photo';
+        $('photoTray').classList.remove('hidden'); overlayOpened(trayClose);
+        return true;
+      }
+      function trayClose() {
+        $('photoTray').classList.add('hidden'); overlayClosed(trayClose);
+        tray.pages = []; tray.idx = 0; $('trCaption').value = '';
+      }
+      function trayRender() {
+        if (!tray.pages.length) { trayClose(); return; }
+        tray.idx = Math.min(Math.max(0, tray.idx), tray.pages.length - 1);
+        const pg = tray.pages[tray.idx];
+        const c = renderScanPage(pg, 1100, -1), cv = $('trCanvas');
+        cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0);
+        $('trTitle').textContent = tray.pages.length === 1 ? 'Photo' : (tray.idx + 1) + ' of ' + tray.pages.length;
+        $('trSend').textContent = tray.pages.length > 1 ? 'Send ' + tray.pages.length : 'Send';
+        $('trCaption').value = pg.caption || '';
+        const strip = $('trStrip'); strip.replaceChildren();
+        tray.pages.forEach((p, i) => {
+          const t = renderScanPage(p, 120, -1); t.style.cssText = 'height:52px;width:auto;border-radius:8px;flex-shrink:0;cursor:pointer;border:3px solid ' + (i === tray.idx ? '#FAFAFA' : 'transparent');
+          t.onclick = () => { pg.caption = $('trCaption').value; tray.idx = i; trayRender(); };
+          strip.appendChild(t);
+        });
+        for (const [label, fn] of [['+ Camera', () => { $('capNativeFile').click(); }], ['+ Gallery', () => $('trFile').click()]]) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.style.flexShrink = '0'; b.textContent = label; b.onclick = () => { pg.caption = $('trCaption').value; fn(); }; strip.appendChild(b);
+        }
+      }
+      async function trayAdd(files) {
+        if (!trayOpen()) return;
+        let added = 0;
+        for (const f of files) {
+          if (!(f.type || '').startsWith('image/')) continue;
+          const url = URL.createObjectURL(f);
+          try {
+            const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+            const r = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * r)); c.height = Math.max(1, Math.round(img.naturalHeight * r));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            const pg = makePage(c, null, 'orig'); pg.caption = ''; tray.pages.push(pg); added++;
+          } catch { showNotice('Could not open one of the photos.'); }
+          finally { URL.revokeObjectURL(url); }
+        }
+        if (added) tray.idx = tray.pages.length - 1;
+        trayRender();
+      }
+      async function traySend() {
+        if (!tray.pages.length) return;
+        if (tray.room !== state.activeRoomId) return showNotice('Open the chat you took the photos for first.');
+        tray.pages[tray.idx].caption = $('trCaption').value;
+        const list = tray.pages.slice();
+        trayClose();
+        const d = new Date(), z = (v) => String(v).padStart(2, '0');
+        for (let i = 0; i < list.length; i++) {
+          try {
+            const blob = await canvasToBlob(renderScanPage(list[i], 2400, -1), 0.9);
+            if (!blob) { showNotice('Could not prepare a photo.'); continue; }
+            const file = new File([blob], `IMG_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}_${i + 1}.jpg`, { type: 'image/jpeg' });
+            await sendAttachment(file, 'media', { caption: list[i].caption || '' });
+          } catch { showNotice('Could not send a photo.'); }
+        }
+      }
+      $('trClose').onclick = () => trayClose();
+      $('trSend').onclick = () => traySend();
+      $('trCaption').oninput = () => { const pg = tray.pages[tray.idx]; if (pg) pg.caption = $('trCaption').value; };
+      $('trFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) trayAdd(fs); };
+      for (const b of $('trTools').children) b.onclick = () => {
+        const pg = tray.pages[tray.idx]; if (!pg) return;
+        pg.caption = $('trCaption').value;
+        const t = b.dataset.t;
+        if (t === 'del') { tray.pages.splice(tray.idx, 1); trayRender(); return; }
+        openPageEditor(pg, t, trayRender);
+      };
 
       // Minimal PDF writer: one JPEG per page, page shaped like the picture.
       async function buildPdf(canvases, quality, size) {
@@ -12405,9 +12564,11 @@
       $('capFlip').onclick = () => { cap.facing = cap.facing === 'environment' ? 'user' : 'environment'; capStartStream(); };
       $('capGallery').onclick = () => $('capFile').click();
       $('capNative').onclick = () => $('capNativeFile').click();
+      $('capNativeFile').oncancel = () => { if (cap.mode === 'photo' && !tray.pages.length) trayClose(); };
       $('capNativeFile').onchange = (e) => {
         const fs = [...(e.target.files || [])]; e.target.value = '';
         if (!fs.length) return;
+        if (cap.mode === 'photo') { trayAdd(fs); return; }
         if ($('capOverlay').classList.contains('hidden')) {
           $('capOverlay').classList.remove('hidden'); overlayOpened(capClose);
           $('capCount').classList.add('hidden'); capShow('cam');
@@ -12527,9 +12688,12 @@
       $('pdfZoomIn').onclick = () => { pdfv.zoom = Math.min(4, pdfv.zoom * 1.25); pdfLayout(); };
       $('pdfZoomOut').onclick = () => { pdfv.zoom = Math.max(0.5, pdfv.zoom / 1.25); pdfLayout(); };
       $('mediaInput').onchange = async (e) => {
-        const f = e.target.files?.[0];
+        const files = [...(e.target.files || [])];
         e.target.value = '';
-        if (f) await sendAttachment(f, 'media');
+        const still = (f) => (f.type || '').startsWith('image/') && f.type !== 'image/gif';
+        const imgs = files.filter(still);
+        if (imgs.length) { cap.native = false; cap.mode = 'photo'; await trayAdd(imgs); }
+        for (const f of files.filter(f => !still(f))) await sendAttachment(f, 'media');
       };
       $('fileInput').onchange = async (e) => {
         const f = e.target.files?.[0];
