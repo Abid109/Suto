@@ -11822,7 +11822,7 @@
       function capOpen(mode) {
         const room = state.rooms.find(r => r.id === state.activeRoomId);
         if (!room || guardBlocked(room)) return;
-        cap.mode = mode; cap.pages = []; cap.shot = null; cap.room = room.id;
+        cap.mode = mode; cap.pages = []; cap.shot = null; cap.room = room.id; cap.native = false;
         $('capOverlay').classList.remove('hidden');
         overlayOpened(capClose);
         $('capCount').classList.add('hidden');
@@ -12137,17 +12137,32 @@
         } finally { $('scanSend').disabled = false; $('scanAdd').disabled = false; $('scanSend').textContent = label; }
       }
 
-      $('attachCameraBtn').onclick = () => { $('attachMenu').classList.add('hidden'); capOpen('photo'); };
-      $('attachScanBtn').onclick = () => { $('attachMenu').classList.add('hidden'); capOpen('scan'); };
+      // Taking a photo uses the phone's own camera app: instant shutter, the phone's full quality and focus.
+      $('attachCameraBtn').onclick = () => {
+        $('attachMenu').classList.add('hidden');
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room || guardBlocked(room)) return;
+        cap.mode = 'photo'; cap.pages = []; cap.shot = null; cap.room = room.id; cap.native = true;
+        $('capNativeFile').click();
+      };
+      $('attachScanBtn').onclick = () => { $('attachMenu').classList.add('hidden'); cap.native = false; capOpen('scan'); };
       $('capClose').onclick = () => capClose();
       $('capShutter').onclick = () => capShutter();
       $('capFlip').onclick = () => { cap.facing = cap.facing === 'environment' ? 'user' : 'environment'; capStartStream(); };
       $('capGallery').onclick = () => $('capFile').click();
       $('capNative').onclick = () => $('capNativeFile').click();
-      $('capNativeFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) capFromFiles(fs); };
+      $('capNativeFile').onchange = (e) => {
+        const fs = [...(e.target.files || [])]; e.target.value = '';
+        if (!fs.length) return;
+        if ($('capOverlay').classList.contains('hidden')) {
+          $('capOverlay').classList.remove('hidden'); overlayOpened(capClose);
+          $('capCount').classList.add('hidden'); capShow('cam');
+        }
+        capFromFiles(fs);
+      };
       $('capFile').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; if (fs.length) capFromFiles(fs); };
       $('capDone').onclick = () => { capStopStream(); renderScanReview(); };
-      $('capRetake').onclick = () => { cap.shot = null; capShow('cam'); };
+      $('capRetake').onclick = () => { cap.shot = null; if (cap.native) $('capNativeFile').click(); else capShow('cam'); };
       $('capSend').onclick = async () => {
         if (!cap.shot) return;
         if (cap.room !== state.activeRoomId) return showNotice('Open the chat you took the photo for first.');
