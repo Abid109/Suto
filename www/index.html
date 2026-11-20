@@ -1031,6 +1031,69 @@
     .cap-shutter:active { background: #FAFAFA; }
     .cap-count { position: absolute; top: 10px; right: 12px; background: rgba(0,0,0,0.6); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
     .cap-msg { padding: 24px; text-align: center; font-size: 14px; opacity: .85; }
+    /* ── Editor design system (page editor, photo tray, scan review) ── */
+    .ed { --bg: #DCDBE7; --card: #FAFAFD; --ink: #1B1840; --mut: #77759A; --pill: #ECECF4; --line: #C9C7DD; --acc: #5B3BFF; }
+    .cap-overlay.ed { background: linear-gradient(165deg, #E7E5F1 0%, #D5D4E4 100%); color: var(--ink); }
+    .ed i { display: inline-flex; }
+    .ed svg { flex-shrink: 0; }
+    .ed-top, .ed .cap-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 6px; background: transparent; }
+    .ed-title, .ed .cap-title { font-size: 15px; font-weight: 700; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ed-round { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--card); color: var(--ink); box-shadow: 0 4px 14px rgba(40,30,90,0.16); display: inline-grid; place-items: center; cursor: pointer; padding: 0; flex-shrink: 0; }
+    .ed-go, .ed .cap-btn.primary { height: 40px; padding: 0 20px; border-radius: 999px; border: 0; color: #fff; font-weight: 700; font-size: 14px; background: linear-gradient(135deg, #5B3BFF, #2A17C9); box-shadow: 0 6px 16px rgba(60,40,200,0.35); cursor: pointer; flex-shrink: 0; }
+    .ed-go:disabled, .ed .cap-btn.primary:disabled { opacity: .5; }
+    .ed-pill, .ed .cap-btn { height: 38px; min-width: 38px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--pill); color: var(--ink); font-weight: 600; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+    .ed .cap-btn.on { background: var(--ink); color: #fff; }
+    .ed-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 6px 16px; overflow: hidden; touch-action: none; }
+    .ed-stage canvas { max-width: 100%; max-height: 100%; border-radius: 14px; box-shadow: 0 14px 34px rgba(40,30,90,0.26); background: #fff; }
+    .ed-panel { margin: 0 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--card); border-radius: 26px; padding: 12px; box-shadow: 0 10px 30px rgba(40,30,90,0.18); display: flex; flex-direction: column; gap: 10px; max-height: 50%; flex-shrink: 0; overflow-y: auto; }
+    .ed-seg { display: flex; gap: 2px; background: var(--pill); border-radius: 999px; padding: 4px; flex-shrink: 0; }
+    .ed-tab { flex: 1; height: 40px; border-radius: 999px; border: 0; background: transparent; color: var(--mut); font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; padding: 0 6px; min-width: 0; }
+    .ed-tab svg { width: 19px; height: 19px; }
+    .ed-tab span { display: none; }
+    .ed-tab.on { background: var(--ink); color: #fff; flex: 1.7; }
+    .ed-tab.on span { display: inline; }
+    .ed-opts { display: flex; flex-direction: column; gap: 10px; }
+    .ed-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 4px; }
+    .ed-h b { font-size: 14px; }
+    .ed-h span { font-size: 12px; color: var(--mut); }
+    .ed-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ed-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 66px; padding: 10px 8px; border-radius: 16px; border: 1.5px dashed transparent; background: transparent; color: var(--ink); font-size: 11px; font-weight: 600; cursor: pointer; }
+    .ed-tile svg { width: 24px; height: 24px; }
+    .ed-tile canvas, .ed-tile img { height: 44px; width: auto; max-width: 84px; border-radius: 8px; background: #fff; }
+    .ed-tile:active { background: var(--pill); }
+    .ed-tile.on { border-color: #9B93C9; background: #F1F0FA; }
+    .ed-tile.danger { color: #DC2626; }
+    .ed-row { display: flex; align-items: center; gap: 12px; }
+    .ed-row > label { width: 48px; flex-shrink: 0; color: var(--mut); font-size: 13px; }
+    .ed-row .ctl { flex: 1; min-width: 0; background: var(--pill); border-radius: 999px; padding: 6px 14px; display: flex; align-items: center; min-height: 40px; }
+    .ed input[type=range] { width: 100%; accent-color: #1B1840; }
+    .ed-sw { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ed-sw button { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--line); cursor: pointer; padding: 0; }
+    .ed-sw button.on { box-shadow: 0 0 0 2.5px var(--ink); }
+    .ed-line { display: flex; gap: 8px; align-items: center; }
+    .ed-in { flex: 1; min-width: 0; height: 40px; border-radius: 999px; border: 0; background: var(--pill); padding: 0 14px; color: var(--ink); font-size: 14px; outline: none; }
+    .ed-in::placeholder { color: var(--mut); }
+    .ed-emo { display: flex; flex-wrap: wrap; gap: 2px; }
+    .ed-emo button { font-size: 24px; width: 42px; height: 42px; border: 0; background: transparent; border-radius: 12px; cursor: pointer; }
+    .ed-emo button:active { background: var(--pill); }
+    .ed-cap { display: flex; align-items: center; gap: 8px; background: var(--pill); border-radius: 999px; padding: 0 14px; color: var(--mut); }
+    .ed-cap input { flex: 1; min-width: 0; height: 42px; border: 0; background: transparent; color: var(--ink); font-size: 14px; outline: none; }
+    .ed-strip { display: flex; gap: 8px; overflow-x: auto; align-items: center; padding: 2px; }
+    .ed-th { height: 52px; width: auto; border-radius: 10px; flex-shrink: 0; cursor: pointer; border: 3px solid transparent; background: #fff; }
+    .ed-th.on { border-color: var(--ink); }
+    .ed-add { width: 52px; height: 52px; border-radius: 12px; border: 1.5px dashed #9B93C9; background: transparent; color: var(--mut); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 9px; font-weight: 700; flex-shrink: 0; cursor: pointer; padding: 0; }
+    .ed-add svg { width: 18px; height: 18px; }
+    .ed .cap-bar { margin: 0 12px calc(12px + env(safe-area-inset-bottom, 0px)); padding: 10px; background: var(--card); border-radius: 26px; box-shadow: 0 10px 30px rgba(40,30,90,0.18); flex-wrap: wrap; justify-content: center; }
+    .ed .scan-grid { padding: 10px 14px; }
+    .ed .scan-page { background: #fff; box-shadow: 0 8px 22px rgba(40,30,90,0.16); border-radius: 16px; }
+    .ed .scan-page canvas { border-radius: 8px; box-shadow: 0 0 0 1px #E4E3EE; }
+    #trTools .ed-tile { flex: 1; min-width: 0; padding: 10px 2px; }
+    .ed .scan-tools { gap: 4px; justify-content: center; }
+    .ed .scan-tools button { border: 0; background: var(--pill); color: var(--ink); height: 30px; border-radius: 999px; padding: 0 9px; }
+    .ed .scan-tools button.on { background: var(--ink); color: #fff; }
+    .ed .cap-count { background: var(--ink); color: #fff; }
+    .ed .pe-sheet, .pe-sheet { background: linear-gradient(165deg, #E7E5F1 0%, #D5D4E4 100%); color: #1B1840; }
+    .pe-pad { box-shadow: 0 10px 26px rgba(40,30,90,0.2); }
     .pe-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px; background: rgba(0,0,0,0.5); flex-shrink: 0; min-height: 52px; }
     .pe-opts input[type=range] { flex: 1; min-width: 120px; }
     .pe-opts input[type=text] { flex: 1; min-width: 120px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.1); color: #FAFAFA; font-size: 14px; }
@@ -2130,40 +2193,44 @@
   </div>
 
   <!-- Photo tray (several photos, edit, captions, send together) -->
-  <div id="photoTray" class="cap-overlay hidden" style="z-index:92">
-    <div class="cap-head">
-      <button id="trClose" class="cap-btn" type="button" aria-label="Discard">&#10005;</button>
-      <div id="trTitle" class="cap-title">Photo</div>
-      <button id="trSend" class="cap-btn primary" type="button">Send</button>
+  <div id="photoTray" class="cap-overlay ed hidden" style="z-index:92">
+    <div class="ed-top">
+      <button id="trClose" class="ed-round" type="button" aria-label="Discard"><i data-i="x"></i></button>
+      <div id="trTitle" class="ed-title">Photo</div>
+      <button id="trSend" class="ed-go" type="button">Send</button>
     </div>
-    <div class="cap-stage"><canvas id="trCanvas" style="max-width:100%;max-height:100%"></canvas></div>
-    <div class="pe-opts" id="trTools" style="padding:8px 12px;min-height:0">
-      <button class="cap-btn" type="button" data-t="crop">Crop</button>
-      <button class="cap-btn" type="button" data-t="draw">Draw</button>
-      <button class="cap-btn" type="button" data-t="text">Text &amp; emoji</button>
-      <button class="cap-btn" type="button" data-t="look">Filters</button>
-      <button class="cap-btn" type="button" data-t="del">Delete</button>
+    <div class="ed-stage"><canvas id="trCanvas"></canvas></div>
+    <div class="ed-panel">
+      <div id="trStrip" class="ed-strip"></div>
+      <div class="ed-cap"><i data-i="text"></i><input id="trCaption" type="text" maxlength="500" placeholder="Add a caption…" /></div>
+      <div id="trTools" class="ed-grid" style="justify-content:space-between">
+        <button class="ed-tile" type="button" data-t="crop"><i data-i="crop"></i><span>Crop</span></button>
+        <button class="ed-tile" type="button" data-t="draw"><i data-i="draw"></i><span>Draw</span></button>
+        <button class="ed-tile" type="button" data-t="text"><i data-i="text"></i><span>Text</span></button>
+        <button class="ed-tile" type="button" data-t="look"><i data-i="look"></i><span>Filters</span></button>
+        <button class="ed-tile danger" type="button" data-t="del"><i data-i="trash"></i><span>Delete</span></button>
+      </div>
     </div>
-    <div style="padding:6px 12px;background:rgba(0,0,0,0.5)"><input id="trCaption" type="text" maxlength="500" placeholder="Add a caption…" style="width:100%;height:40px;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#FAFAFA;font-size:14px" /></div>
-    <div id="trStrip" style="display:flex;align-items:center;gap:8px;overflow-x:auto;padding:8px 12px calc(10px + env(safe-area-inset-bottom, 0px));background:rgba(0,0,0,0.5);flex-shrink:0"></div>
     <input id="trFile" type="file" accept="image/*" multiple class="hidden" />
   </div>
 
-  <!-- Page editor (crop, sign, text) -->
-  <div id="pgEdit" class="cap-overlay hidden" style="z-index:95">
-    <div class="cap-head">
-      <button id="peCancel" class="cap-btn" type="button" aria-label="Cancel">&#10005;</button>
-      <div id="peTitle" class="cap-title">Edit page</div>
-      <button id="peDone" class="cap-btn primary" type="button">Done</button>
+  <!-- Page editor (crop, draw, sign, text, filters) -->
+  <div id="pgEdit" class="cap-overlay ed hidden" style="z-index:95">
+    <div class="ed-top">
+      <button id="peCancel" class="ed-round" type="button" aria-label="Cancel"><i data-i="x"></i></button>
+      <div id="peTitle" class="ed-title">Edit</div>
+      <button id="peDone" class="ed-go" type="button">Done</button>
     </div>
-    <div id="peStage" class="cap-stage" style="touch-action:none"><canvas id="peCanvas" style="max-width:100%;max-height:100%;touch-action:none"></canvas></div>
-    <div id="peOpts" class="pe-opts"></div>
-    <div id="peTabs" class="cap-bar" style="padding-top:8px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px))">
-      <button class="cap-btn" type="button" data-m="crop">Crop</button>
-      <button class="cap-btn" type="button" data-m="draw">Draw</button>
-      <button class="cap-btn" type="button" data-m="sign">Sign</button>
-      <button class="cap-btn" type="button" data-m="text">Text</button>
-      <button class="cap-btn" type="button" data-m="look">Look</button>
+    <div id="peStage" class="ed-stage"><canvas id="peCanvas" style="touch-action:none"></canvas></div>
+    <div class="ed-panel">
+      <div id="peOpts" class="ed-opts"></div>
+      <div id="peTabs" class="ed-seg">
+        <button class="ed-tab" type="button" data-m="crop"><i data-i="crop"></i><span>Crop</span></button>
+        <button class="ed-tab" type="button" data-m="draw"><i data-i="draw"></i><span>Draw</span></button>
+        <button class="ed-tab" type="button" data-m="sign"><i data-i="sign"></i><span>Sign</span></button>
+        <button class="ed-tab" type="button" data-m="text"><i data-i="text"></i><span>Text</span></button>
+        <button class="ed-tab" type="button" data-m="look"><i data-i="look"></i><span>Look</span></button>
+      </div>
     </div>
     <div id="peSheet" class="pe-sheet hidden"></div>
   </div>
@@ -11812,6 +11879,7 @@
       function capShow(view) {
         for (const [id, v] of [['capCamView', 'cam'], ['capCamBar', 'cam'], ['capPrevView', 'prev'], ['capPrevBar', 'prev'], ['scanView', 'scan'], ['scanBar', 'scan']]) $(id).classList.toggle('hidden', v !== view);
         $('capDone').classList.toggle('hidden', !(cap.mode === 'scan' && view === 'cam' && cap.pages.length));
+        $('capOverlay').classList.toggle('ed', view === 'scan');
         $('capTitle').textContent = cap.mode === 'scan' ? (view === 'scan' ? 'Pages (' + cap.pages.length + ')' : 'Scan to PDF') : 'Camera';
       }
       function capStopStream() {
@@ -12144,7 +12212,7 @@
           const mw = m.w * W, mh = mw * (m.c.height / m.c.width);
           x.save(); x.translate(m.cx * W, m.cy * H); x.rotate(m.rot || 0);
           x.drawImage(m.c, -mw / 2, -mh / 2, mw, mh);
-          if (i === selIdx && !m.ink) { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = '#2563EB'; x.strokeRect(-mw / 2 - 4, -mh / 2 - 4, mw + 8, mh + 8); }
+          if (i === selIdx && !m.ink) { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = '#5B3BFF'; x.strokeRect(-mw / 2 - 4, -mh / 2 - 4, mw + 8, mh + 8); }
           x.restore();
         });
       }
@@ -12161,10 +12229,29 @@
       }
 
       // ---- Page editor: crop corners, signature, text, filters ----
+      // ---- Editor icons (inline SVG, one stroke style) ----
+      const ICO = {
+        crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/>',
+        draw: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+        sign: '<path d="M3 16c3-7 4-10 6-10s0 9 3 9 3-5 5-5 1 3 4 3"/><path d="M3 21h18"/>',
+        text: '<path d="M4 7V5h16v2M9 19h6M12 5v14"/>',
+        look: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+        auto: '<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/>',
+        full: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+        rotate: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+        trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>',
+        undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+        image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+        x: '<path d="M18 6L6 18M6 6l12 12"/>'
+      };
+      const ico = (n) => '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICO[n] || '') + '</svg>';
+      document.querySelectorAll('[data-i]').forEach((el) => { el.innerHTML = ico(el.dataset.i); });
       const SIG_KEY = 'sotto_signatures_v1';
       const loadSigs = () => { try { const a = JSON.parse(localStorage.getItem(SIG_KEY) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.startsWith('data:image/png')) : []; } catch { return []; } };
       const saveSigs = (a) => { try { localStorage.setItem(SIG_KEY, JSON.stringify(a.slice(0, 6))); } catch {} };
-      const pe = { pg: null, mode: 'crop', q: null, base: null, sel: -1, drag: null, onDone: null, pen: { color: '#EF4444', size: 4 } };
+      const pe = { pg: null, mode: 'crop', q: null, base: null, sel: -1, drag: null, onDone: null, pen: { color: '#EF4444', size: 4 }, textColor: '#111111', textVal: '' };
       function peDisplayCanvas() {
         const cv = $('peCanvas');
         if (pe.mode === 'crop') {
@@ -12172,12 +12259,12 @@
           cv.width = Math.max(1, Math.round(o.width * r)); cv.height = Math.max(1, Math.round(o.height * r));
           const x = cv.getContext('2d'); x.drawImage(o, 0, 0, cv.width, cv.height);
           const P = pe.q.map(p => [p[0] * cv.width, p[1] * cv.height]);
-          x.fillStyle = 'rgba(0,0,0,0.55)'; x.beginPath(); x.rect(0, 0, cv.width, cv.height);
+          x.fillStyle = 'rgba(20,16,50,0.5)'; x.beginPath(); x.rect(0, 0, cv.width, cv.height);
           P.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.fill('evenodd');
-          x.lineWidth = Math.max(2, cv.width / 300); x.strokeStyle = '#22C55E'; x.beginPath();
+          x.lineWidth = Math.max(2, cv.width / 300); x.strokeStyle = '#7C5CFF'; x.beginPath();
           P.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.stroke();
           const rr = Math.max(11, cv.width / 38);
-          for (const p of P) { x.beginPath(); x.arc(p[0], p[1], rr, 0, 7); x.fillStyle = '#22C55E'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#fff'; x.stroke(); }
+          for (const p of P) { x.beginPath(); x.arc(p[0], p[1], rr, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = Math.max(3, rr / 3); x.strokeStyle = '#5B3BFF'; x.stroke(); }
         } else {
           if (!pe.base) pe.base = renderScanBase(pe.pg, 1100);
           cv.width = pe.base.width; cv.height = pe.base.height;
@@ -12187,46 +12274,65 @@
       }
       function peOpts() {
         const box = $('peOpts'); box.replaceChildren();
-        const btn = (label, fn, on) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn' + (on ? ' on' : ''); b.textContent = label; b.onclick = fn; box.appendChild(b); return b; };
         const pg = pe.pg;
+        const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt) e.textContent = txt; return e; };
+        const head = (t, sub) => { const h = el('div', 'ed-h'); h.appendChild(el('b', '', t)); if (sub) h.appendChild(el('span', '', sub)); box.appendChild(h); };
+        const grid = () => { const g = el('div', 'ed-grid'); box.appendChild(g); return g; };
+        const tile = (g, icon, label, fn, on, cls) => { const b = el('button', 'ed-tile' + (on ? ' on' : '') + (cls ? ' ' + cls : '')); b.type = 'button'; if (icon) b.innerHTML = ico(icon); b.appendChild(el('span', '', label)); b.onclick = fn; g.appendChild(b); return b; };
+        const row = (label, ctl) => { const r = el('div', 'ed-row'); r.appendChild(el('label', '', label)); const c = el('div', 'ctl'); c.appendChild(ctl); r.appendChild(c); box.appendChild(r); return r; };
+        const swatches = (cols, cur, pick) => { const w = el('div', 'ed-sw'); for (const v of cols) { const b = el('button', v === cur ? 'on' : ''); b.type = 'button'; b.style.background = v; b.setAttribute('aria-label', 'Colour ' + v); b.onclick = () => pick(v); w.appendChild(b); } return w; };
+        const slider = (min, max, val, fn) => { const r = el('input'); r.type = 'range'; r.min = min; r.max = max; r.value = val; r.oninput = () => fn(+r.value); return r; };
+        const PALETTE = ['#FFFFFF', '#111111', '#EF4444', '#FACC15', '#3B82F6', '#22C55E', '#A855F7'];
+        const markControls = () => {
+          const m = pg.marks[pe.sel]; if (!m || m.ink) return;
+          row('Size', slider(5, 95, Math.round(m.w * 100), (v) => { m.w = v / 100; peDisplayCanvas(); }));
+          const g = grid();
+          tile(g, 'rotate', 'Rotate', () => { m.rot = (m.rot || 0) + Math.PI / 12; peDisplayCanvas(); });
+          tile(g, 'trash', 'Delete', () => { pg.marks.splice(pe.sel, 1); pe.sel = -1; peOpts(); peDisplayCanvas(); }, false, 'danger');
+        };
         if (pe.mode === 'crop') {
-          const t = document.createElement('div'); t.style.cssText = 'width:100%;text-align:center;font-size:12px;opacity:.8'; t.textContent = 'Drag the green corners to the corners of the page'; box.appendChild(t);
-          btn('Auto detect', () => { let q = null; try { q = detectDoc(pg.orig, pg.orig.width, pg.orig.height); } catch {} if (!q) return showNotice('Could not find the page edges. Drag the corners instead.'); pe.q = q; peDisplayCanvas(); });
-          btn('Whole picture', () => { pe.q = [[0, 0], [1, 0], [1, 1], [0, 1]]; peDisplayCanvas(); });
-        } else if (pe.mode === 'sign' || pe.mode === 'text') {
-          if (pe.mode === 'sign') btn('+ Signature', () => peSigSheet());
-          else {
-            const em = document.createElement('div'); em.style.cssText = 'width:100%;display:flex;flex-wrap:wrap;gap:6px;justify-content:center';
-            for (const e of ['😀', '😂', '😍', '😎', '👍', '🔥', '❤️', '🎉', '😮', '🙏', '💯', '✅']) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.style.cssText = 'font-size:20px;padding:0 8px'; b.textContent = e; b.onclick = () => peAddMark(textCanvas(e, '#000000'), 0.5, 0.5, 0.22); em.appendChild(b); }
-            box.appendChild(em);
-            const inp = document.createElement('input'); inp.type = 'text'; inp.id = 'peTextInp'; inp.placeholder = 'Type text'; inp.maxLength = 120; box.appendChild(inp);
-            const col = document.createElement('select'); col.id = 'peTextCol'; col.className = 'cap-btn';
-            for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8'], ['Red', '#DC2626'], ['Green', '#15803D']]) { const o = document.createElement('option'); o.value = v; o.textContent = n; col.appendChild(o); }
-            box.appendChild(col);
-            btn('Add', () => { const v = inp.value.trim(); if (!v) return; peAddMark(textCanvas(v, col.value), 0.5, 0.5, Math.min(0.8, 0.05 + v.length * 0.035)); inp.value = ''; peOpts(); peDisplayCanvas(); });
-          }
-          const m = pg.marks[pe.sel];
-          if (m) {
-            const r = document.createElement('input'); r.type = 'range'; r.min = '5'; r.max = '95'; r.value = String(Math.round(m.w * 100)); r.setAttribute('aria-label', 'Size');
-            r.oninput = () => { m.w = r.value / 100; peDisplayCanvas(); };
-            box.appendChild(r);
-            btn('↺', () => { m.rot = (m.rot || 0) - Math.PI / 12; peDisplayCanvas(); });
-            btn('↻', () => { m.rot = (m.rot || 0) + Math.PI / 12; peDisplayCanvas(); });
-            btn('Delete', () => { pg.marks.splice(pe.sel, 1); pe.sel = -1; peOpts(); peDisplayCanvas(); });
-          } else if (pg.marks.length) {
-            const t = document.createElement('div'); t.style.cssText = 'width:100%;text-align:center;font-size:12px;opacity:.8'; t.textContent = 'Tap a mark to move, resize or delete it'; box.appendChild(t);
-          }
+          head('Crop', 'Drag the corners');
+          const g = grid();
+          tile(g, 'auto', 'Auto detect', () => { let q = null; try { q = detectDoc(pg.orig, pg.orig.width, pg.orig.height); } catch {} if (!q) return showNotice('Could not find the page edges. Drag the corners instead.'); pe.q = q; peDisplayCanvas(); });
+          tile(g, 'full', 'Whole picture', () => { pe.q = [[0, 0], [1, 0], [1, 1], [0, 1]]; peDisplayCanvas(); });
         } else if (pe.mode === 'draw') {
-          const ink = pe.pen;
-          for (const [n, v] of [['White', '#FFFFFF'], ['Black', '#111111'], ['Red', '#EF4444'], ['Yellow', '#FACC15'], ['Blue', '#3B82F6'], ['Green', '#22C55E']]) {
-            const b = btn('', () => { ink.color = v; peOpts(); }, ink.color === v); b.style.cssText = 'width:34px;min-width:34px;padding:0;border-radius:50%;background:' + v + ';border:3px solid ' + (ink.color === v ? '#2563EB' : 'rgba(255,255,255,0.5)'); b.setAttribute('aria-label', n);
+          head('Draw', 'Draw with your finger');
+          row('Colour', swatches(PALETTE, pe.pen.color, (v) => { pe.pen.color = v; peOpts(); }));
+          row('Size', slider(1, 10, pe.pen.size, (v) => { pe.pen.size = v; }));
+          const g = grid();
+          tile(g, 'undo', 'Undo', () => peInkUndo());
+          tile(g, 'trash', 'Clear all', () => { const m = pg.marks.find(k => k.ink); if (!m) return; m.strokes = []; m.c.getContext('2d').clearRect(0, 0, m.c.width, m.c.height); peDisplayCanvas(); }, false, 'danger');
+        } else if (pe.mode === 'sign') {
+          head('Signature', pg.marks.some(k => !k.ink) ? 'Tap a mark to move it' : 'Sign with your finger');
+          const g = grid();
+          tile(g, 'plus', 'New', () => peSigSheet());
+          for (const u of loadSigs()) {
+            const b = el('button', 'ed-tile'); b.type = 'button'; const im = el('img'); im.src = u; im.alt = 'Saved signature'; b.appendChild(im); b.appendChild(el('span', '', 'Use'));
+            b.onclick = async () => { try { peAddMark(await imgToCanvas(u), 0.68, 0.86, 0.36); } catch {} };
+            g.appendChild(b);
           }
-          const r = document.createElement('input'); r.type = 'range'; r.min = '1'; r.max = '10'; r.value = String(ink.size); r.setAttribute('aria-label', 'Pen size'); r.oninput = () => { ink.size = +r.value; }; box.appendChild(r);
-          btn('Undo', () => peInkUndo());
+          markControls();
+        } else if (pe.mode === 'text') {
+          head('Text & emoji', pg.marks.some(k => !k.ink) ? 'Tap a mark to move it' : '');
+          const line = el('div', 'ed-line');
+          const inp = el('input', 'ed-in'); inp.type = 'text'; inp.id = 'peTextInp'; inp.placeholder = 'Type text'; inp.maxLength = 120; inp.value = pe.textVal || ''; inp.oninput = () => { pe.textVal = inp.value; };
+          const add = el('button', 'ed-go', 'Add'); add.type = 'button';
+          add.onclick = () => { const v = inp.value.trim(); if (!v) return; pe.textVal = ''; peAddMark(textCanvas(v, pe.textColor), 0.5, 0.5, Math.min(0.8, 0.05 + v.length * 0.035)); };
+          line.append(inp, add); box.appendChild(line);
+          row('Colour', swatches(PALETTE, pe.textColor, (v) => { pe.textColor = v; const m = pg.marks[pe.sel]; peOpts(); }));
+          const em = el('div', 'ed-emo');
+          for (const e of ['😀', '😂', '😍', '😎', '👍', '🔥', '❤️', '🎉', '😮', '🙏', '💯', '✅']) { const b = el('button', '', e); b.type = 'button'; b.onclick = () => peAddMark(textCanvas(e, '#000000'), 0.5, 0.5, 0.22); em.appendChild(b); }
+          box.appendChild(em);
+          markControls();
         } else {
-          const kinds = pg.photo ? [['orig', 'Original'], ['vivid', 'Vivid'], ['gray', 'Mono'], ['enh', 'Clean']] : [['orig', 'Original'], ['enh', 'Clean'], ['bw', 'Black & white']];
-          for (const [k, l] of kinds) btn(l, () => { pg.filter = k; pe.base = null; peOpts(); peDisplayCanvas(); }, pg.filter === k);
-          btn('Rotate ↻', () => { rotatePage(pg); pe.base = null; peDisplayCanvas(); });
+          head('Filters');
+          const g = grid();
+          const kinds = pg.photo ? [['orig', 'Original'], ['vivid', 'Vivid'], ['gray', 'Mono'], ['enh', 'Clean']] : [['orig', 'Original'], ['enh', 'Clean'], ['bw', 'B&W']];
+          for (const [k, l] of kinds) {
+            const b = tile(g, '', l, () => { pg.filter = k; pe.base = null; peOpts(); peDisplayCanvas(); }, pg.filter === k);
+            try { const t = renderScanBase({ ...pg, filter: k, marks: [] }, 88); b.insertBefore(t, b.firstChild); } catch {}
+          }
+          tile(g, 'rotate', 'Rotate', () => { rotatePage(pg); pe.base = null; peOpts(); peDisplayCanvas(); });
         }
       }
       function peSetMode(m) {
@@ -12288,7 +12394,7 @@
       }
       function peSigSheet() {
         const sh = $('peSheet'); sh.replaceChildren(); sh.classList.remove('hidden');
-        const h = document.createElement('div'); h.style.cssText = 'font-size:16px;font-weight:700'; h.textContent = 'Your signature'; sh.appendChild(h);
+        const h = document.createElement('div'); h.style.cssText = 'font-size:17px;font-weight:800'; h.textContent = 'Your signature'; sh.appendChild(h);
         const saved = document.createElement('div'); saved.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:center';
         const drawSaved = () => {
           saved.replaceChildren();
@@ -12313,10 +12419,10 @@
         pad.onpointermove = (e) => { if (!last) return; const p = pos(e); const mx = (last[0] + p[0]) / 2, my = (last[1] + p[1]) / 2; x.beginPath(); x.moveTo(last[0], last[1]); x.quadraticCurveTo(last[0], last[1], mx, my); x.stroke(); last = p; ink[0] = Math.min(ink[0], p[0]); ink[1] = Math.min(ink[1], p[1]); ink[2] = Math.max(ink[2], p[0]); ink[3] = Math.max(ink[3], p[1]); };
         pad.onpointerup = pad.onpointercancel = () => { last = null; };
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
-        for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8']]) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.textContent = n; b.onclick = () => { color = v; }; row.appendChild(b); }
-        const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'cap-btn'; clear.textContent = 'Clear'; clear.onclick = () => { x.clearRect(0, 0, pad.width, pad.height); ink = null; }; row.appendChild(clear);
-        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'cap-btn'; cancel.textContent = 'Cancel'; cancel.onclick = () => sh.classList.add('hidden');
-        const use = document.createElement('button'); use.type = 'button'; use.className = 'cap-btn primary'; use.textContent = 'Use signature';
+        for (const [n, v] of [['Black', '#111111'], ['Blue', '#1D4ED8']]) { const b = document.createElement('button'); b.type = 'button'; b.className = 'ed-pill'; b.textContent = n; b.onclick = () => { color = v; }; row.appendChild(b); }
+        const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'ed-pill'; clear.textContent = 'Clear'; clear.onclick = () => { x.clearRect(0, 0, pad.width, pad.height); ink = null; }; row.appendChild(clear);
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'ed-pill'; cancel.textContent = 'Cancel'; cancel.onclick = () => sh.classList.add('hidden');
+        const use = document.createElement('button'); use.type = 'button'; use.className = 'ed-go'; use.textContent = 'Use signature';
         use.onclick = () => {
           if (!ink) return showNotice('Draw your signature first.');
           const pad8 = 14, sx = Math.max(0, ink[0] - pad8), sy = Math.max(0, ink[1] - pad8), sw = Math.min(pad.width, ink[2] + pad8) - sx, sy2 = Math.min(pad.height, ink[3] + pad8) - sy;
@@ -12336,6 +12442,7 @@
         pe.pg = pg; pe.onDone = onDone; $('pgEdit').classList.remove('hidden'); overlayOpened(peClose);
         const cloneC = (c) => { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; n.getContext('2d').drawImage(c, 0, 0); return n; };
         pe.snapshot = { quad: pg.quad && pg.quad.map(p => p.slice()), src: pg.src, rot: pg.rot, filter: pg.filter, marks: pg.marks.map(m => m.ink ? { ...m, c: cloneC(m.c), strokes: m.strokes.slice() } : { ...m }) };
+        pe.textColor = pg.photo ? '#FFFFFF' : '#111111'; pe.textVal = '';
         pe.mode = ''; peSetMode(mode || 'crop');
       }
       $('peDone').onclick = () => { if (pe.mode === 'crop') peApplyCrop(); pe.snapshot = null; peClose(); };
@@ -12345,6 +12452,7 @@
         pe.snapshot = null; peClose();
       };
       for (const b of $('peTabs').children) b.onclick = () => peSetMode(b.dataset.m);
+      $('peTitle').textContent = 'Edit';
       (() => {
         const cv = $('peCanvas');
         const frac = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
@@ -12436,12 +12544,12 @@
         $('trCaption').value = pg.caption || '';
         const strip = $('trStrip'); strip.replaceChildren();
         tray.pages.forEach((p, i) => {
-          const t = renderScanPage(p, 120, -1); t.style.cssText = 'height:52px;width:auto;border-radius:8px;flex-shrink:0;cursor:pointer;border:3px solid ' + (i === tray.idx ? '#FAFAFA' : 'transparent');
+          const t = renderScanPage(p, 120, -1); t.className = 'ed-th' + (i === tray.idx ? ' on' : '');
           t.onclick = () => { pg.caption = $('trCaption').value; tray.idx = i; trayRender(); };
           strip.appendChild(t);
         });
-        for (const [label, fn] of [['+ Camera', () => { $('capNativeFile').click(); }], ['+ Gallery', () => $('trFile').click()]]) {
-          const b = document.createElement('button'); b.type = 'button'; b.className = 'cap-btn'; b.style.flexShrink = '0'; b.textContent = label; b.onclick = () => { pg.caption = $('trCaption').value; fn(); }; strip.appendChild(b);
+        for (const [icon, label, fn] of [['camera', 'Camera', () => { $('capNativeFile').click(); }], ['image', 'Gallery', () => $('trFile').click()]]) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'ed-add'; b.innerHTML = ico(icon) + '<span>' + label + '</span>'; b.onclick = () => { pg.caption = $('trCaption').value; fn(); }; strip.appendChild(b);
         }
       }
       async function trayAdd(files) {
