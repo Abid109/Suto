@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en" class="no-js">
 <head>
+<script>try { if (sessionStorage.getItem('sotto_from_intro')) { document.documentElement.classList.add('from-intro'); sessionStorage.removeItem('sotto_from_intro'); } } catch (e) {}</script>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Sotto — Say it softly</title>
@@ -30,6 +31,8 @@
   [hidden] { display: none !important; }
   html { scroll-behavior: smooth; }
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--mono); line-height: 1.6; -webkit-font-smoothing: antialiased; overflow-x: hidden; transition: opacity .28s ease, transform .28s var(--ease); }
+  html.from-intro body { animation: introIn .9s var(--ease) both; }
+  @keyframes introIn { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: none; } }
   body.leaving { opacity: 0; transform: scale(.985); }
   a { color: inherit; }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }

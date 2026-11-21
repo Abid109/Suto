@@ -17,7 +17,7 @@
         var away = !!last && now - last > DAY30;
         var go = onWeb && !isApp && !(l.search || l.hash) &&
           (away || !(localStorage.getItem('sotto_web_entered') || localStorage.getItem('sotto_identity_v1')));
-        if (go) { l.replace('welcome.html'); return; }
+        if (go) { l.replace('intro.html'); return; }
         mark();
         // Keep the "last seen" time fresh while the page is used, so only a real 30-day gap sends someone back to the home page.
         document.addEventListener('visibilitychange', mark); window.addEventListener('pagehide', mark);
