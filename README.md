@@ -90,6 +90,9 @@ MODIFY_AUDIO_SETTINGS, ACCESS_NETWORK_STATE, WAKE_LOCK) and `adjustResize` for t
 - **Dependabot** (`.github/dependabot.yml`) opens a pull request each week for newer versions of the npm packages (app and desktop) and of the GitHub Actions used by the build. Major upgrades of Capacitor and Electron are skipped on purpose (they can break the Android and desktop apps); security fixes are still proposed for them.
 - **CodeQL** (`.github/workflows/codeql.yml`) scans the app code (including the JavaScript inside `www/index.html`) and the workflow files for security problems on every push to `main`, on every pull request and once a week. Results appear under the repository's **Security > Code scanning** tab.
 
+## Intro screen
+New web visitors (and people back after 30 days) first see a dark **intro** ([`www/intro.html`](www/intro.html)): a dotted world map that lights up in a ripple, glowing lines that arc out to cities with small lights travelling along them, the dot-matrix **SOTTO** title appearing letter by letter, and a **Continue** button (also Enter, scroll down or swipe up). The map follows the mouse or phone tilt. A light wash grows from the middle and the home page fades in. Not shown in the apps. The map is drawn from a small built-in land mask (Natural Earth, public domain).
+
 ## Delete account
 Settings > Danger zone > **Delete account** permanently removes your account. It asks for your phone lock (PIN, pattern or fingerprint) and for you to type DELETE. It then leaves your groups, clears your account backup and username from the relays, asks the push server to forget your phone (needs the updated `push` function: `supabase functions deploy push --no-verify-jwt`), clears notification history on Android, and wipes everything stored on the device. Messages you already sent stay with the people who received them.
 
