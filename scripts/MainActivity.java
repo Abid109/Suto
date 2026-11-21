@@ -33,6 +33,10 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanner;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult;
 import java.io.File;
 import java.lang.ref.WeakReference;
 import java.io.FileInputStream;
@@ -117,6 +121,7 @@ public class MainActivity extends BridgeActivity {
     webView.addJavascriptInterface(new NotifyBridge(), "SottoNotify");
     webView.addJavascriptInterface(new LinkBridge(), "SottoLink");
     webView.addJavascriptInterface(new AuthBridge(), "SottoAuth");
+    webView.addJavascriptInterface(new ScanBridge(), "SottoScan");
     live = new WeakReference<>(this);
     com.getcapacitor.CapacitorWebView.imageHandler = (mime, bytes) -> {
       if (bytes == null || bytes.length == 0 || bytes.length > 12 * 1024 * 1024) return;
@@ -328,6 +333,8 @@ public class MainActivity extends BridgeActivity {
   /** Exposed to the web app as window.SottoNotify. JavaScript calls arrive on a background thread. */
   // Phone lock gate: asks Android for the screen lock (PIN / pattern / password / fingerprint) before opening the profile.
   private static final int REQ_PHONE_LOCK = 7411;
+  private static final int REQ_SCAN = 7412;
+  private String pendingScanId = null;
   private String pendingAuthId = null;
   private class AuthBridge {
     @JavascriptInterface
@@ -350,12 +357,79 @@ public class MainActivity extends BridgeActivity {
       });
     }
   }
+
+  // Google's document scanner (ML Kit): edge detection, crop, clean-up filters and PDF output. The web part falls back to the
+  // built-in scanner when this is missing or fails (for example, a phone without Google Play services).
+  private class ScanBridge {
+    @JavascriptInterface
+    public boolean available() { return true; }
+    @JavascriptInterface
+    public void start(final String id) {
+      runOnUiThread(() -> {
+        try {
+          GmsDocumentScannerOptions options = new GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(20)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build();
+          GmsDocumentScanner scanner = GmsDocumentScanning.getClient(options);
+          pendingScanId = id;
+          scanner.getStartScanIntent(MainActivity.this)
+            .addOnSuccessListener(sender -> {
+              try { startIntentSenderForResult(sender, REQ_SCAN, null, 0, 0, 0); }
+              catch (Exception e) { scanFail(id, "error"); }
+            })
+            .addOnFailureListener(e -> scanFail(id, "error"));
+        } catch (Throwable t) { scanFail(id, "error"); }
+      });
+    }
+  }
+  private void scanFail(String id, String why) {
+    pendingScanId = null;
+    try { getBridge().getWebView().evaluateJavascript("window.__sottoScanErr&&window.__sottoScanErr(" + JSONObject.quote(id) + "," + JSONObject.quote(why) + ")", null); } catch (Exception ignored) { }
+  }
+  private void scanResult(final String id, final Intent data) {
+    new Thread(() -> {
+      try {
+        GmsDocumentScanningResult res = GmsDocumentScanningResult.fromActivityResultIntent(data);
+        if (res == null || res.getPdf() == null) { runOnUiThread(() -> scanFail(id, "error")); return; }
+        InputStream in = getContentResolver().openInputStream(res.getPdf().getUri());
+        if (in == null) { runOnUiThread(() -> scanFail(id, "error")); return; }
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+          bo.write(buf, 0, n);
+          if (bo.size() > 40 * 1024 * 1024) { in.close(); runOnUiThread(() -> scanFail(id, "error")); return; }
+        }
+        in.close();
+        final byte[] all = bo.toByteArray();
+        final int SLICE = 384 * 1024;                     // a multiple of 3, so each slice is valid base64 on its own
+        final int total = Math.max(1, (all.length + SLICE - 1) / SLICE);
+        for (int i = 0; i < total; i++) {
+          final int idx = i;
+          final String b64 = Base64.encodeToString(all, i * SLICE, Math.min(SLICE, all.length - i * SLICE), Base64.NO_WRAP);
+          runOnUiThread(() -> {
+            try { getBridge().getWebView().evaluateJavascript("window.__sottoScanChunk&&window.__sottoScanChunk(" + JSONObject.quote(id) + "," + idx + "," + total + ",'" + b64 + "')", null); } catch (Exception ignored) { }
+          });
+        }
+      } catch (Throwable t) { runOnUiThread(() -> scanFail(id, "error")); }
+    }).start();
+  }
   private void authDone(String id, boolean ok) {
     try { getBridge().getWebView().evaluateJavascript("window.__sottoAuthRes&&window.__sottoAuthRes(" + JSONObject.quote(id) + "," + ok + ")", null); } catch (Exception ignored) { }
   }
   @Override
   protected void onActivityResult(int requestCode, int resultCode, Intent data) {
     super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == REQ_SCAN && pendingScanId != null) {
+      String sid = pendingScanId;
+      pendingScanId = null;
+      if (resultCode == RESULT_OK && data != null) scanResult(sid, data);
+      else scanFail(sid, "cancel");
+      return;
+    }
     if (requestCode == REQ_PHONE_LOCK && pendingAuthId != null) {
       String id = pendingAuthId;
       pendingAuthId = null;

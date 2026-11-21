@@ -202,4 +202,12 @@ if (fs.existsSync(gradlePath)) {
   }
   console.log(fs.existsSync(path.join('android', 'app', 'google-services.json')) ? 'Firebase push configured.' : 'No google-services.json: push stays off in this build.');
 }
+// Google's document scanner for the "Scan to PDF" option (edge detection, crop, filters, PDF).
+if (fs.existsSync(gradlePath)) {
+  let g = fs.readFileSync(gradlePath, 'utf8');
+  if (!g.includes('mlkit-document-scanner')) {
+    g = g.replace(/^dependencies \{\n/m, (m) => m + "    implementation 'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1'\n");
+    fs.writeFileSync(gradlePath, g);
+  }
+}
 console.log('Android project patched.');
