@@ -12797,7 +12797,38 @@
         cap.mode = 'photo'; cap.pages = []; cap.shot = null; cap.room = room.id; cap.native = true;
         $('capNativeFile').click();
       };
-      $('attachScanBtn').onclick = () => { $('attachMenu').classList.add('hidden'); cap.native = false; capOpen('scan'); };
+      // Android: Google's document scanner (auto edge detection, crop, filters). Anywhere else, or if it fails, the built-in scanner.
+      let gScan = null;
+      function googleScan() {
+        const room = state.rooms.find(r => r.id === state.activeRoomId);
+        if (!room || guardBlocked(room)) return;
+        const id = 'scan' + Date.now();
+        gScan = { id, room: room.id, parts: [], got: 0 };
+        window.__sottoScanErr = (sid, why) => {
+          if (!gScan || gScan.id !== sid) return;
+          gScan = null;
+          if (why !== 'cancel') { showNotice('Google scanner is not available on this phone. Using the built-in scanner.'); cap.native = false; capOpen('scan'); }
+        };
+        window.__sottoScanChunk = async (sid, i, total, b64) => {
+          const g = gScan; if (!g || g.id !== sid) return;
+          g.parts[i] = b64; g.got++;
+          if (g.got < total) return;
+          gScan = null;
+          try {
+            const chunks = g.parts.map(p => { const bin = atob(p), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return u; });
+            const d = new Date(), z = (v) => String(v).padStart(2, '0');
+            const file = new File(chunks, `Scan_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.pdf`, { type: 'application/pdf' });
+            if (g.room !== state.activeRoomId) return showNotice('Open the chat you scanned for first.');
+            await sendAttachment(file, 'file');
+          } catch { showNotice('Could not send the scanned PDF.'); }
+        };
+        try { window.SottoScan.start(id); } catch { window.__sottoScanErr(id, 'error'); }
+      }
+      $('attachScanBtn').onclick = () => {
+        $('attachMenu').classList.add('hidden');
+        let ok = false; try { ok = !!(window.SottoScan && window.SottoScan.available()); } catch {}
+        if (ok) googleScan(); else { cap.native = false; capOpen('scan'); }
+      };
       $('capClose').onclick = () => capClose();
       $('capShutter').onclick = () => capShutter();
       $('capFlip').onclick = () => { cap.facing = cap.facing === 'environment' ? 'user' : 'environment'; capStartStream(); };
