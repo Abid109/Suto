@@ -153,8 +153,13 @@
   [dir="rtl"] .links { direction: rtl; }
   @media (max-width: 720px) {
     .links { display: none; }
-    nav { padding-left: 12px; }
-    .lang { max-width: 84px; padding: 0 6px; }
+    nav { padding: 8px 6px 8px 12px; gap: 8px; }
+    nav .btn.sm { height: 36px; padding: 0 10px 0 4px; font-size: 11px; gap: 6px; flex-shrink: 0; }
+    nav .btn.coral::before { width: 26px; height: 26px; border-radius: 8px; }
+    .navr { gap: 6px; min-width: 0; }
+    .lang { max-width: 84px; min-width: 0; font-size: 11px; padding: 0 4px; }
+    .logo { gap: 7px; font-size: 14px; }
+    .logo img { width: 26px; height: 26px; }
     .panel { grid-template-columns: 1fr; margin-top: -70px; }
     .feat + .feat::before { left: 22px; right: 22px; top: 0; bottom: auto; width: auto; height: 1px; }
     .feat .ic { margin-bottom: 14px; }
@@ -163,6 +168,10 @@
     .diagram svg { width: 640px; max-width: none; position: relative; left: 50%; transform: translateX(-50%); }
     .dots { height: 240px; }
     .sec { padding: 64px 0; }
+  }
+  @media (max-width: 370px) {
+    nav .btn.coral::before { display: none; }
+    nav .btn.sm { padding: 0 9px; }
   }
 
   /* stacked sections: each one slides up over the last, which scales back and dims */
@@ -438,8 +447,9 @@
         var y = j * gap + gap / 2; if (y < ridge) continue;
         var depth = (y - ridge) / (H - ridge + 1), r = (1 - depth) * 2.4 + 0.4;
         var dx = x - mx, dy = y - my, d = Math.sqrt(dx * dx + dy * dy);
-        if (d < 120) r += (1 - d / 120) * 2.6;
-        ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+        var px = x, py = y;
+        if (d < 150) { var k = Math.pow(1 - d / 150, 1.5); r += k * 2.6; py -= k * 26; px += d ? dx / d * k * 8 : 0; }
+        ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
       }
     }
     if (vis && !reduce) raf = requestAnimationFrame(draw);
@@ -503,7 +513,7 @@
 
   var hero = document.getElementById('L0'), glow = document.getElementById('glow');
   var h1 = hero.querySelector('h1'), lead = hero.querySelector('.lead'), cta = hero.querySelector('.cta'), diag = document.getElementById('diagram');
-  var btns = Array.prototype.slice.call(document.querySelectorAll('.cta .btn, .btn.coral'));
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.cta .btn'));
   var gx = 0, gy = 0;
   function frame() {
     P.x += (T.x - P.x) * 0.08; P.y += (T.y - P.y) * 0.08;
