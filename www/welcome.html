@@ -70,7 +70,7 @@
   .dots { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 360px; display: block; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40%); mask-image: linear-gradient(to bottom, transparent, #000 40%); }
   .hero-in { text-align: center; max-width: 900px; margin: 0 auto; padding-top: 56px; position: relative; z-index: 2; }
   h1 { font-family: var(--dotf); font-weight: 800; font-size: clamp(30px, 6.4vw, 66px); line-height: 1.04; margin: 0 0 6px; letter-spacing: 0.01em; text-transform: uppercase; animation: dotIn 1.3s var(--ease) both .15s; }
-  @keyframes dotIn { 0% { opacity: 0; filter: blur(10px); clip-path: inset(0 100% 0 0); letter-spacing: .12em; } 60% { opacity: 1; } 100% { filter: blur(0); clip-path: inset(0 0 0 0); letter-spacing: .01em; } }
+  @keyframes dotIn { 0% { opacity: 0; clip-path: inset(0 100% 0 0); letter-spacing: .12em; } 60% { opacity: 1; } 100% { clip-path: inset(0 0 0 0); letter-spacing: .01em; } }
   .lead { font-size: 13px; color: var(--mut); max-width: 470px; margin: 8px auto 28px; animation: rise .9s var(--ease) both .9s; }
   .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; animation: rise .9s var(--ease) both 1.05s; }
   @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
@@ -197,7 +197,7 @@
   }
 </style>
 <script>try { if (sessionStorage.getItem('sotto_from_intro')) { document.documentElement.classList.add('from-intro'); sessionStorage.removeItem('sotto_from_intro'); } } catch (e) {}</script>
-<style>html.from-intro body { animation: introIn 1s cubic-bezier(.2,.8,.2,1) both; } @keyframes introIn { from { opacity: 0; transform: scale(1.03); filter: blur(6px); } to { opacity: 1; transform: none; filter: blur(0); } }</style>
+<style>html.from-intro body { animation: introIn 1s cubic-bezier(.2,.8,.2,1) both; } @keyframes introIn { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: none; } }</style>
 </head>
 <body>
 <header class="hero stk cov" id="L0"><div class="glow" id="glow"></div><i class="shade"></i>
@@ -437,10 +437,10 @@
   // Dotted landscape at the bottom of the hero. Dots swell near the pointer and a slow wave rolls through.
   var cv = document.getElementById('dots'), ctx = cv.getContext('2d'), W = 0, H = 0, dpr = 1, mx = -999, my = -999, vis = true, raf = 0, t0 = performance.now();
   function size() { dpr = Math.min(window.devicePixelRatio || 1, 2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; }
-  function ink() { return getComputedStyle(root).getPropertyValue('--dot').trim() || '#888'; }
+  var inkC = ''; function ink() { return inkC || (inkC = getComputedStyle(root).getPropertyValue('--dot').trim() || '#888'); }
   function draw(now) {
     var pxo = (window.__ptr && window.__ptr.x) || 0, t = reduce ? 0 : (now - t0) / 1000, gap = W < 600 ? 11 : 14, col = ink();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.fillStyle = col;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.fillStyle = col; ctx.beginPath();
     var cols = Math.ceil(W / gap) + 1, rows = Math.ceil(H / gap) + 1;
     for (var i = 0; i < cols; i++) {
       var x = i * gap + gap / 2, u = x / W;
@@ -451,9 +451,10 @@
         var dx = x - mx, dy = y - my, d = Math.sqrt(dx * dx + dy * dy);
         var px = x, py = y;
         if (d < 150) { var k = Math.pow(1 - d / 150, 1.5); r += k * 2.6; py -= k * 26; px += d ? dx / d * k * 8 : 0; }
-        ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
+        ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, 6.2832);
       }
     }
+    ctx.fill();
     if (vis && !reduce) raf = requestAnimationFrame(draw);
   }
   size(); window.addEventListener('resize', function () { size(); if (reduce || !vis) draw(performance.now()); });
@@ -463,7 +464,7 @@
   cv.parentElement.addEventListener('touchstart', tpt, { passive: true });
   cv.parentElement.addEventListener('touchmove', tpt, { passive: true });
   cv.parentElement.addEventListener('touchend', function () { mx = my = -999; }, { passive: true });
-  if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', function () { draw(performance.now()); }); }
+  if (window.matchMedia) { var mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', function () { inkC = ''; draw(performance.now()); }); }
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(function (es) { vis = es[0].isIntersecting; if (vis && !reduce) { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); } }).observe(cv);
   }
@@ -489,18 +490,22 @@
   var vh = innerHeight;
   // Sticky offset: tall sections hold their bottom edge until the next one has covered them.
   function measure() {
-    vh = innerHeight;
+    vh = innerHeight; lastP = []; lastY = -1;
     layers.forEach(function (el) { el.style.top = Math.min(0, vh - el.offsetHeight) + 'px'; });
   }
   var foot = document.querySelector('footer.lay');
+  var shades = layers.map(function (el) { return el.querySelector(':scope > .shade'); });
+  var lastP = [];
   function stack() {
-    for (var i = 0; i < layers.length; i++) {
-      var el = layers[i], nx = layers[i + 1] || foot;
-      var p = nx ? Math.max(0, Math.min(1, 1 - nx.getBoundingClientRect().top / vh)) : 0;
-      var top = parseFloat(el.style.top) || 0;
+    // read every position first, then write, so the browser lays out once
+    var ps = [], i;
+    for (i = 0; i < layers.length; i++) { var nx = layers[i + 1] || foot; ps[i] = nx ? Math.max(0, Math.min(1, 1 - nx.getBoundingClientRect().top / vh)) : 0; }
+    for (i = 0; i < layers.length; i++) {
+      var p = ps[i]; if (lastP[i] === p) continue; lastP[i] = p;
+      var el = layers[i], top = parseFloat(el.style.top) || 0;
       el.style.transformOrigin = '50% ' + (vh / 2 - top) + 'px';
       el.style.transform = p > 0 ? 'scale(' + (1 - 0.07 * p) + ')' : '';
-      var sh = el.querySelector(':scope > .shade'); if (sh) sh.style.opacity = (p * 0.38).toFixed(3);
+      if (shades[i]) shades[i].style.opacity = (p * 0.38).toFixed(3);
     }
   }
   // Pointer / finger tracking, smoothed every frame.
@@ -516,20 +521,28 @@
   var hero = document.getElementById('L0'), glow = document.getElementById('glow');
   var h1 = hero.querySelector('h1'), lead = hero.querySelector('.lead'), cta = hero.querySelector('.cta'), diag = document.getElementById('diagram');
   var btns = Array.prototype.slice.call(document.querySelectorAll('.cta .btn'));
-  var gx = 0, gy = 0;
+  var gx = 0, gy = 0, heroL = 0, heroT = 0;
+  var lastY = -1, lastW = 0, rest = 0, lastBtn = false;
   function frame() {
-    P.x += (T.x - P.x) * 0.08; P.y += (T.y - P.y) * 0.08;
-    var hr = hero.getBoundingClientRect();
+    var dx0 = T.x - P.x, dy0 = T.y - P.y, moving = Math.abs(dx0) > 0.0005 || Math.abs(dy0) > 0.0005 || (P.on && P.cx >= 0 && (Math.abs(P.cx - gx - heroL) > 0.5 || Math.abs(P.cy - gy - heroT) > 0.5));
+    var y = window.pageYOffset || 0, scrolled = y !== lastY || innerWidth !== lastW;
+    if (!moving && !scrolled && !lastBtn) { requestAnimationFrame(frame); return; }
+    lastY = y; lastW = innerWidth;
+    P.x += dx0 * 0.08; P.y += dy0 * 0.08;
+    var hr = hero.getBoundingClientRect(); heroL = hr.left; heroT = hr.top;
     if (hr.bottom > 0) {
-      var x = P.x, y = P.y;
-      h1.style.translate = (-x * 14) + 'px ' + (-y * 8) + 'px';
-      lead.style.translate = (-x * 8) + 'px ' + (-y * 5) + 'px';
-      diag.style.translate = (x * 16) + 'px ' + (y * 9) + 'px';
+      var x = P.x, yy = P.y;
+      h1.style.translate = (-x * 14) + 'px ' + (-yy * 8) + 'px';
+      lead.style.translate = (-x * 8) + 'px ' + (-yy * 5) + 'px';
+      diag.style.translate = (x * 16) + 'px ' + (yy * 9) + 'px';
       if (P.cx >= 0) { gx += (P.cx - hr.left - gx) * 0.14; gy += (P.cy - hr.top - gy) * 0.14; glow.style.transform = 'translate(' + gx + 'px,' + gy + 'px)'; }
       glow.classList.toggle('on', P.on);
-      btns.forEach(function (b) {
-        if (!P.on) { b.style.translate = ''; return; }
-        var r = b.getBoundingClientRect(), dx = P.cx - (r.left + r.width / 2), dy = P.cy - (r.top + r.height / 2), d = Math.hypot(dx, dy);
+      var rects = btns.map(function (b) { return P.on ? b.getBoundingClientRect() : null; });
+      lastBtn = P.on;
+      btns.forEach(function (b, k) {
+        var r = rects[k];
+        if (!r) { if (b.style.translate) b.style.translate = ''; return; }
+        var dx = P.cx - (r.left + r.width / 2), dy = P.cy - (r.top + r.height / 2), d = Math.hypot(dx, dy);
         b.style.translate = d < 110 ? (dx * 0.22) + 'px ' + (dy * 0.3) + 'px' : '';
       });
     }
