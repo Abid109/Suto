@@ -8,8 +8,6 @@
   Cache-Control: no-cache
 /welcome.html
   Cache-Control: no-cache
-/intro.html
-  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /manifest.webmanifest
