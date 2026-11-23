@@ -17,7 +17,7 @@
     "dist:mac": "electron-builder --mac --x64 --arm64"
   },
   "devDependencies": {
-    "electron": "^42.11.16",
+    "electron": "^42.11.18",
     "electron-builder": "^26.18.0"
   },
   "build": {
