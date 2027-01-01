@@ -5036,6 +5036,8 @@
       // (relays limit retained size) and still go out when the other phone comes online while we are connected.
       // If OUR connection is down when sending, the message waits in a local outbox and goes out on reconnect.
       const MAILBOX_MAX_CHARS = 120000;
+      const MAILBOX_PART_CHARS = 75000;
+      const MAILBOX_MAX_PARTS = 80;    // up to ~6 MB JSON (~4.5 MB binary): covers offline images, voice notes & files
       const OUTBOX_KEY = 'sotto_outbox_v1';
       const mailboxTopic = (uid, msgId) => `${MESH_PREFIX}/inbox/${uid}/q/${msgId}`;
       function loadOutbox() { try { const a = JSON.parse(safeStorage.get(OUTBOX_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
@@ -5046,18 +5048,36 @@
       }
       state.outbox = loadOutbox();
       state.stashed = new Set();
+      state.stashedParts = new Map();  // msgId -> part count when split across retained mailbox parts
       state.stashedRooms = new Set();
+      state.mailboxParts = Object.create(null); // msgId -> { n, parts, got }
+      async function stashMailboxParts(uids, m, rawStr) {
+        const n = Math.ceil(rawStr.length / MAILBOX_PART_CHARS);
+        state.stashedParts.set(m.id, n);
+        state.stashed.add(m.id);
+        for (let i = 0; i < n; i++) {
+          if (!state.mqtt || state.mqtt.ws?.readyState !== WebSocket.OPEN) break;
+          const part = { type: 'mailbox:part', id: m.id, roomId: m.roomId, i, n, d: rawStr.slice(i * MAILBOX_PART_CHARS, (i + 1) * MAILBOX_PART_CHARS) };
+          for (const uid of uids) {
+            try { state.mqtt.publish(mailboxTopic(uid, `${m.id}.p${i}`), part, true); } catch {}
+          }
+          if (i < n - 1) await new Promise(r => setTimeout(r, 25));
+        }
+      }
       function stashForOffline(m) {
         try {
           const room = state.rooms.find(r => r.id === m.roomId);
           if (!room || !state.mqtt || m.senderId !== state.identity.userId) return;
+          const uids = (room.memberIds || []).filter(uid => uid && uid !== state.identity.userId);
+          if (!uids.length) return;
           const pkt = { type: 'message:new', message: m };
-          if (JSON.stringify(pkt).length > MAILBOX_MAX_CHARS) return;
-          for (const uid of room.memberIds || []) {
-            if (uid === state.identity.userId) continue;
-            state.mqtt.publish(mailboxTopic(uid, m.id), pkt, true);
+          const rawStr = JSON.stringify(pkt);
+          if (rawStr.length <= MAILBOX_MAX_CHARS) {
+            for (const uid of uids) state.mqtt.publish(mailboxTopic(uid, m.id), pkt, true);
+            state.stashed.add(m.id);
+          } else if (rawStr.length <= MAILBOX_PART_CHARS * MAILBOX_MAX_PARTS) {
+            stashMailboxParts(uids, m, rawStr).catch(() => {});
           }
-          state.stashed.add(m.id);
         } catch {}
       }
       // A brand-new chat (or someone newly added to a group) is also kept on the relay for people who are offline right now.
@@ -5080,12 +5100,20 @@
         for (const item of list) {
           try {
             await handleRelayEvent(item.obj);
-            if (state.seenMsgIds.has(item.obj.message.id)) clearMailboxEntry(state.identity.userId, item.obj.message.id);
+            if (state.seenMsgIds.has(item.obj.message.id)) clearMailboxEntry(state.identity.userId, item.obj.message.id, item.parts);
           } catch {}
         }
       }
-      function clearMailboxEntry(uid, msgId) {
-        try { if (state.mqtt?.ws?.readyState === WebSocket.OPEN) state.mqtt.publish(mailboxTopic(uid, msgId), '', true); } catch {}
+      function clearMailboxEntry(uid, msgId, partsCount) {
+        try {
+          if (state.mqtt?.ws?.readyState !== WebSocket.OPEN) return;
+          const n = Number(partsCount) || state.stashedParts.get(msgId) || 0;
+          if (n > 0) {
+            for (let i = 0; i < n; i++) state.mqtt.publish(mailboxTopic(uid, `${msgId}.p${i}`), '', true);
+          } else {
+            state.mqtt.publish(mailboxTopic(uid, msgId), '', true);
+          }
+        } catch {}
       }
       // Send now if connected; otherwise keep the message, show it, and send it when the connection is back.
       function publishMessage(msg) {
@@ -5825,6 +5853,7 @@
         if (isBlocked(d.senderId)) return;
         const rec = bigRecv[d.msgId] || (bigRecv[d.msgId] = { n: d.n, got: new Set(), last: 0, tries: 0, busy: false });
         if (rec.done || rec.got.has(d.i)) return;
+        natCall('keepAlive', '30000');
         await bigStore.putChunk({ key: `${d.msgId}:${d.i}`, msgId: d.msgId, i: d.i, n: d.n, senderId: d.senderId, keyVersion: d.keyVersion, iv: d.iv, ciphertext: d.ciphertext, signature: d.signature });
         rec.got.add(d.i); rec.last = Date.now();
         const pct = Math.min(99, Math.round(rec.got.size / rec.n * 100));
@@ -5886,6 +5915,10 @@
           if (!missing.length) return;
           rec.tries++; rec.last = Date.now();
           state.mqtt.publish(`${MESH_PREFIX}/rooms/${dec.roomId}/msg`, { type: 'chunk:req', roomId: dec.roomId, msgId: id, to: dec.senderId, from: state.identity.userId, missing }, false);
+          if (dec.senderId && dec.senderId !== state.identity.userId && Date.now() - (rec.lastWake || 0) > 35000) {
+            rec.lastWake = Date.now();
+            pushWakeUsers([dec.senderId], dec.roomId, 'sync');
+          }
         }, 3000);
       }
       const bigServing = new Set();
@@ -5899,9 +5932,10 @@
         const f = await bigStore.getFile(d.msgId);
         if (!f || !f.blob) return;
         bigServing.add(d.msgId);
+        natCall('keepAlive', '30000');
         try {
           const idx = d.missing.filter(i => Number.isInteger(i) && i >= 0 && i < raw.chunks).slice(0, BIG_REQ_BATCH);
-          await sendChunkRange(room, d.msgId, raw.keyVersion, f.blob, raw.chunks, idx, null);
+          await sendChunkRange(room, d.msgId, raw.keyVersion, f.blob, raw.chunks, idx, () => natCall('keepAlive', '30000'));
         } catch {} finally { bigServing.delete(d.msgId); }
       }
 
@@ -6963,18 +6997,101 @@
         } catch {} finally { pushRegBusy = false; }
       }
       const pushLast = new Map();
+      function pushWakeUsers(to, roomId, kind, mode) {
+        if (!PUSH_ENDPOINT || !state.identity || !Array.isArray(to) || !to.length) return;
+        const key = `${kind}:${roomId || ''}:${to.join(',')}`;
+        const now = Date.now();
+        if (kind !== 'call' && now - (pushLast.get(key) || 0) < 3000) return;
+        pushLast.set(key, now);
+        pushPost({ op: 'send', kind, room: roomId || '', to, mode: mode || 'audio' }).catch(() => {});
+      }
       function pushWake(roomId, kind, mode) {
         if (!PUSH_ENDPOINT || !state.identity) return;
         const room = state.rooms.find(r => r.id === roomId);
         if (!room || isNotesRoom(room) || room.localOnly) return;
         const to = (room.memberIds || []).filter(id => id !== state.identity.userId);
         if (!to.length) return;
-        const now = Date.now();
-        if (kind === 'message' && now - (pushLast.get(roomId) || 0) < 3000) return;
-        pushLast.set(roomId, now);
-        pushPost({ op: 'send', kind, room: roomId, to, mode: mode || 'audio' }).catch(() => {});
+        pushWakeUsers(to, roomId, kind, mode);
       }
       setInterval(() => { if (PUSH_ENDPOINT && nativeNotifyInit) pushRegisterIfNeeded(); }, 60000);
+
+      // ───────── Web Push (VAPID) for browsers, PWAs, and iOS Home Screen installs ─────────
+      const PUSH_WEB_KEY = 'sotto_web_push_v1';
+      let webPushBusy = false;
+      function b64urlToU8(s) {
+        const pad = '='.repeat((4 - (s.length % 4)) % 4);
+        const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return u;
+      }
+      function canWebPush() {
+        const isShell = Boolean(window.SottoAndroid || window.Capacitor?.isNativePlatform?.() || window.sottoDesktop || nat());
+        return !isShell && Boolean(PUSH_ENDPOINT) && 'serviceWorker' in navigator && 'PushManager' in window && typeof Notification !== 'undefined';
+      }
+      async function webPushRegisterIfNeeded(force = false) {
+        if (!canWebPush() || webPushBusy || !state.identity) return false;
+        if (Notification.permission !== 'granted' || state.settings.notificationsEnabled === false) return false;
+        webPushBusy = true;
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          let sub = await reg.pushManager.getSubscription();
+          if (!sub) {
+            const vr = await pushPost({ op: 'vapid' });
+            if (!vr.ok) return false;
+            const vj = await vr.json().catch(() => ({}));
+            if (!vj.publicKey) return false;
+            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToU8(vj.publicKey) });
+          }
+          const subJson = sub.toJSON ? sub.toJSON() : null;
+          const endpoint = subJson?.endpoint || sub.endpoint || '';
+          const p256dh = subJson?.keys?.p256dh || '';
+          const auth = subJson?.keys?.auth || '';
+          if (!endpoint || !p256dh || !auth) return false;
+          const mark = pushMark(state.identity.userId, endpoint);
+          let done = ''; try { done = localStorage.getItem(PUSH_WEB_KEY) || ''; } catch {}
+          if (!force && done === mark) return true;
+          const ts = Date.now();
+          const sk = await crypto.subtle.importKey('jwk', state.identity.ecdsaPrivateKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+          const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, new TextEncoder().encode(`webreg|${state.identity.userId}|${endpoint}|${ts}`));
+          const r = await pushPost({
+            op: 'web_register',
+            userId: state.identity.userId,
+            endpoint,
+            p256dh,
+            auth,
+            ts,
+            sig: b2b64(new Uint8Array(sig)),
+            pub: { x: state.identity.ecdsaPublicKey.x, y: state.identity.ecdsaPublicKey.y }
+          });
+          if (r.ok) { try { localStorage.setItem(PUSH_WEB_KEY, mark); } catch {} return true; }
+        } catch {} finally { webPushBusy = false; }
+        return false;
+      }
+      async function webPushUnregister() {
+        try { localStorage.removeItem(PUSH_WEB_KEY); } catch {}
+        if (!canWebPush()) return;
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          if (!sub) return;
+          const endpoint = sub.endpoint || '';
+          if (endpoint && state.identity) {
+            const ts = Date.now();
+            const sk = await crypto.subtle.importKey('jwk', state.identity.ecdsaPrivateKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+            const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, new TextEncoder().encode(`webunreg|${state.identity.userId}|${endpoint}|${ts}`));
+            await pushPost({
+              op: 'web_unregister',
+              userId: state.identity.userId,
+              endpoint,
+              ts,
+              sig: b2b64(new Uint8Array(sig)),
+              pub: { x: state.identity.ecdsaPublicKey.x, y: state.identity.ecdsaPublicKey.y }
+            }).catch(() => {});
+          }
+          await sub.unsubscribe().catch(() => {});
+        } catch {}
+      }
 
       // ───────── share into Sotto from other apps (Android share sheet) ─────────
       // Other apps hand over text and files; the chat is chosen in a picker, or already known when the person tapped
@@ -8740,6 +8857,8 @@
                     }
                   }
                   saveSettings({ ...state.settings, notificationsEnabled: val });
+                  if (val) webPushRegisterIfNeeded(true).catch(() => {});
+                  else webPushUnregister().catch(() => {});
                 }
               ));
 
@@ -9210,6 +9329,13 @@
             await Promise.race([pushPost({ op: 'unregister', userId: uid, ts, sig: b2b64(new Uint8Array(sig)), pub: { x: id.ecdsaPublicKey.x, y: id.ecdsaPublicKey.y } }), wait(5000)]);
           } catch {}
         }
+        try {
+          if ('serviceWorker' in navigator) {
+            const reg = await Promise.race([navigator.serviceWorker.ready, wait(1500)]);
+            const sub = reg?.pushManager ? await reg.pushManager.getSubscription().catch(() => null) : null;
+            if (sub) await sub.unsubscribe().catch(() => {});
+          }
+        } catch {}
         await wait(1200);   // let the relay messages leave before the connection is closed
         // 3. Android: notification history, queued sends, background service
         say('Clearing this device…');
@@ -11048,6 +11174,30 @@
                 await drainPendingMail(obj.room.id);
                 return;
               }
+              if (obj && obj.type === 'mailbox:part' && obj.id && Number.isInteger(obj.i) && Number.isInteger(obj.n) && obj.n >= 1 && obj.n <= MAILBOX_MAX_PARTS && obj.i >= 0 && obj.i < obj.n && typeof obj.d === 'string') {
+                if (state.seenMsgIds.has(obj.id)) {
+                  try { client.publish(topic, '', true); } catch {}
+                  return;
+                }
+                natCall('keepAlive', '25000');
+                const rec = state.mailboxParts[obj.id] || (state.mailboxParts[obj.id] = { n: obj.n, parts: new Array(obj.n), got: new Set() });
+                if (rec.n !== obj.n) return;
+                rec.parts[obj.i] = obj.d;
+                rec.got.add(obj.i);
+                if (rec.got.size < rec.n) return;
+                delete state.mailboxParts[obj.id];
+                let full = null;
+                try { full = JSON.parse(rec.parts.join('')); } catch { return; }
+                if (!full || full.type !== 'message:new' || !full.message) return;
+                if (!state.rooms.some(r => r.id === full.message.roomId)) {
+                  const list = state.pendingMail[full.message.roomId] || (state.pendingMail[full.message.roomId] = []);
+                  if (!list.some(x => x.obj.message.id === full.message.id)) list.push({ obj: full, parts: rec.n });
+                  return;
+                }
+                await handleRelayEvent(full);
+                if (state.seenMsgIds.has(full.message.id)) clearMailboxEntry(state.identity.userId, full.message.id, rec.n);
+                return;
+              }
               if (obj && obj.type === 'message:new' && obj.message) {
                 if (!state.rooms.some(r => r.id === obj.message.roomId)) {
                   // the chat itself is still on its way from the mailbox: hold the message until it arrives
@@ -11089,6 +11239,7 @@
           startPresenceLoop();
           setTimeout(resyncAfterWake, 1500);
           setTimeout(initNativeNotify, 2500);
+          setTimeout(() => webPushRegisterIfNeeded().catch(() => {}), 3000);
           scanForExpiring();
         })();
         try {
@@ -13073,6 +13224,14 @@
         const isShell = Boolean(window.SottoAndroid || window.Capacitor?.isNativePlatform?.() || (window.sottoDesktop));
         if (!isShell && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname !== 'localhost') {
           window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+          navigator.serviceWorker.addEventListener('message', (ev) => {
+            const d = ev.data;
+            if (!d || d.type !== 'sotto:push') return;
+            try { if (state.identity && state.transport !== 'mqtt') reconnectRelay(state.identity); } catch {}
+            if (d.open && d.room && state.rooms.some(r => r.id === d.room)) {
+              try { selectRoom(d.room); } catch {}
+            }
+          });
         }
       } catch {}
       // Boot
@@ -13096,7 +13255,17 @@
               refreshOwnProfileUI();
               renderRooms();
             } catch { state.identity = null; state.rooms = []; }
-            try { await bootSession(parsed); return; }
+            try {
+              await bootSession(parsed);
+              try {
+                const qRoom = new URLSearchParams(location.search).get('room');
+                if (qRoom && state.rooms.some(r => r.id === qRoom)) {
+                  await selectRoom(qRoom);
+                  history.replaceState({}, '', location.pathname);
+                }
+              } catch {}
+              return;
+            }
             catch { enterOfflineSession(parsed); return; }
           }
         }
