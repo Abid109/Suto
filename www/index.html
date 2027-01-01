@@ -6971,7 +6971,7 @@
       const PUSH_ENDPOINT = 'https://zsawszdeeazvsresjdmq.supabase.co/functions/v1/push';
       const PUSH_REG_KEY = 'sotto_push_reg_v1';
       // Remembers "this token was already registered" without keeping the token itself in storage.
-      function pushMark(userId, token) {
+      function pushHash(userId, token) {
         const str = userId + '|' + token; let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
         for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
         h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
@@ -6984,7 +6984,7 @@
         if (!PUSH_ENDPOINT || pushRegBusy || !state.identity || !nat() || !nat().fcmToken) return;
         const token = natCall('fcmToken');
         if (!token) return;
-        const mark = pushMark(state.identity.userId, token);
+        const mark = pushHash(state.identity.userId, token);
         let done = ''; try { done = localStorage.getItem(PUSH_REG_KEY) || ''; } catch {}
         if (done === mark) return;
         pushRegBusy = true;
@@ -7048,7 +7048,7 @@
           const p256dh = subJson?.keys?.p256dh || '';
           const auth = subJson?.keys?.auth || '';
           if (!endpoint || !p256dh || !auth) return false;
-          const mark = pushMark(state.identity.userId, endpoint);
+          const mark = pushHash(state.identity.userId, endpoint);
           let done = ''; try { done = localStorage.getItem(PUSH_WEB_KEY) || ''; } catch {}
           if (!force && done === mark) return true;
           const ts = Date.now();
