@@ -20,16 +20,19 @@ import java.util.Map;
 
 /**
  * Runs the web app without any screen, for a short time, when the app is not open.
- * Started by a push wake-up (to collect and decrypt the waiting message and show its real text with a Reply box)
- * and by a Reply / Mark as read tap (to actually send it). It loads the very same app files on the same
- * https://localhost origin, so it sees the same keys and chats; everything stays end-to-end encrypted on the phone.
+ * Started by a push wake-up (to collect and decrypt waiting messages/media and show real text with a Reply box,
+ * or to silently serve requested big-file chunks) and by a Reply / Mark as read tap (to actually send it).
+ * It loads the very same app files on the same https://localhost origin, so it sees the same keys and chats;
+ * everything stays end-to-end encrypted on the phone.
  */
 final class SottoHeadless {
   private static final long KEEP_MS = 28000;
+  private static final long MAX_SESSION_MS = 90000;
   private static final Handler H = new Handler(Looper.getMainLooper());
   private static WebView wv;
   private static PowerManager.WakeLock lock;
   private static Runnable stopper;
+  private static long sessionStartMs = 0;
 
   private SottoHeadless() { }
 
@@ -41,6 +44,21 @@ final class SottoHeadless {
     return true;
   }
 
+  /** Extends the current headless wake window (up to MAX_SESSION_MS) while media/file transfers are active. */
+  static void extend(long extraMs) {
+    H.post(() -> {
+      if (wv == null) return;
+      long elapsed = System.currentTimeMillis() - sessionStartMs;
+      long remainingCap = MAX_SESSION_MS - elapsed;
+      if (remainingCap <= 2000) return;
+      long delay = Math.min(Math.max(5000, extraMs), remainingCap);
+      try { if (lock != null) lock.acquire(delay + 6000); } catch (Exception ignored) { }
+      if (stopper != null) H.removeCallbacks(stopper);
+      stopper = SottoHeadless::stopNow;
+      H.postDelayed(stopper, delay);
+    });
+  }
+
   private static void start(Context app) {
     try {
       if (MainActivity.webAppAlive()) return;
@@ -50,6 +68,7 @@ final class SottoHeadless {
         try { lock.acquire(KEEP_MS + 6000); } catch (Exception ignored) { }
       }
       if (wv == null) {
+        sessionStartMs = System.currentTimeMillis();
         final WebView w = new WebView(app);
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
@@ -139,6 +158,7 @@ final class SottoHeadless {
     @JavascriptInterface public void requestBattery() { }
     @JavascriptInterface public void setBackground(String on) { }
     @JavascriptInterface public void setOutbox(String n) { try { SottoOutboxJob.update(c, Integer.parseInt(n.trim())); } catch (Exception ignored) { } }
+    @JavascriptInterface public void keepAlive(String ms) { try { SottoHeadless.extend(Long.parseLong(ms.trim())); } catch (Exception ignored) { } }
     @JavascriptInterface public void openAppSettings() { }
     @JavascriptInterface public void openBatterySettings() { }
     @JavascriptInterface public void test() { }

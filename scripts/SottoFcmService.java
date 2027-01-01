@@ -12,11 +12,11 @@ import java.util.Map;
 
 /**
  * Firebase Cloud Messaging entry point. A push carries no message text (everything is end-to-end encrypted),
- * only a kind ("message" or "call") and the chat id. It wakes the app process when it was not running,
- * shows a quick generic alert, and runs the web app without a screen (SottoHeadless) which fetches the message from
- * the relay mailbox, decrypts it and replaces the alert with the real text and a Reply box.
- * If the app is already connected (open, or kept alive by the background service) the web app raises the
- * rich notification itself, so the push is ignored to avoid a double alert.
+ * only a kind ("message", "call", or "sync") and the chat id. It wakes the app process when it was not running,
+ * shows a quick generic alert (for message/call), and runs the web app without a screen (SottoHeadless) which
+ * fetches the message/media from the relay mailbox, decrypts it and replaces the alert with the real text and a
+ * Reply box. For kind="sync" (e.g. a recipient requesting large file chunks), it wakes SottoHeadless silently
+ * without showing an alert so the sender can serve missing chunks in the background.
  */
 public class SottoFcmService extends FirebaseMessagingService {
   static final String KEY_TOKEN = "fcm_token";
@@ -51,9 +51,11 @@ public class SottoFcmService extends FirebaseMessagingService {
         o.put("caller", "Sotto");
         o.put("mode", "video".equals(d.get("mode")) ? "video" : "audio");
         SottoNotifier.showCall(this, o);
+      } else if ("sync".equals(kind)) {
+        SottoHeadless.run(this); // silently wake to serve requested file chunks or drain mailbox
       } else {
         SottoNotifier.showPush(this, room);
-        SottoHeadless.run(this); // collect + decrypt the waiting message in the background and show its real text
+        SottoHeadless.run(this); // collect + decrypt the waiting message/media in the background and show its real text
       }
     } catch (Exception ignored) { }
   }
