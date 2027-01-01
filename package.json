@@ -4,7 +4,9 @@
   "private": true,
   "description": "Sotto: end-to-end encrypted messaging and calling. Single-file web app (www/index.html) packaged as an Android APK with Capacitor.",
   "license": "AGPL-3.0-only",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "serve": "npx --yes serve www -l 8080",
     "cap:add": "cap add android",
@@ -18,5 +20,9 @@
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^7.6.11"
+  },
+  "overrides": {
+    "tar": "^8.2.4",
+    "node-html-parser": "^9.1.0"
   }
 }
