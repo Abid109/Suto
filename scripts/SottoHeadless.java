@@ -67,8 +67,8 @@ final class SottoHeadless {
         if (lock == null) lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sotto:headless");
         try { lock.acquire(KEEP_MS + 6000); } catch (Exception ignored) { }
       }
+      sessionStartMs = System.currentTimeMillis();   // each new wake-up gets the full window again
       if (wv == null) {
-        sessionStartMs = System.currentTimeMillis();
         final WebView w = new WebView(app);
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);

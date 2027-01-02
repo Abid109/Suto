@@ -270,17 +270,17 @@ Deno.serve(async (req) => {
       const { data: rows } = await db.from('push_tokens').select('user_id, token, last_push_at').in('user_id', to);
       for (const row of rows || []) {
         const last = row.last_push_at ? Date.parse(row.last_push_at) : 0;
-        if (kind !== 'call' && Date.now() - last < MIN_GAP_MS) continue;
+        if (kind === 'message' && Date.now() - last < MIN_GAP_MS) continue;
         const res = await sendFcm(sa, row.token, data).catch(() => 'fail' as const);
         if (res === 'gone') await db.from('push_tokens').delete().eq('user_id', row.user_id);
-        else if (res === 'ok') { sent++; await db.from('push_tokens').update({ last_push_at: new Date().toISOString() }).eq('user_id', row.user_id); }
+        else if (res === 'ok') { sent++; if (kind !== 'sync') await db.from('push_tokens').update({ last_push_at: new Date().toISOString() }).eq('user_id', row.user_id); }
       }
     }
 
     // 2. Web Push (VAPID) for browser/PWA/iOS (skip silent 'sync' because browsers require userVisibleOnly)
     const vapidPub = (Deno.env.get('VAPID_PUBLIC_KEY') || '').trim();
     const vapidPriv = (Deno.env.get('VAPID_PRIVATE_KEY') || '').trim();
-    const vapidSub = (Deno.env.get('VAPID_SUBJECT') || 'mailto:sotto@localhost').trim();
+    const vapidSub = (Deno.env.get('VAPID_SUBJECT') || 'https://github.com/Abid109/Suto').trim();
     if (kind !== 'sync' && vapidPub && vapidPriv) {
       const { data: subs } = await db.from('web_push_subs').select('endpoint, user_id, p256dh, auth, last_push_at').in('user_id', to);
       for (const sub of subs || []) {
