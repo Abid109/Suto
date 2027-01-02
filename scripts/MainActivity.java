@@ -781,6 +781,8 @@ public class MainActivity extends BridgeActivity {
     public void check() {
       new Thread(() -> {
         try {
+          // Ask every repo and offer the newest build, so a mirror that stopped updating cannot hide a newer one.
+          JSONObject best = null;
           for (String repo : UPDATE_REPOS) {
             int build = 0;
             String url = "https://github.com/" + repo + "/releases/download/latest/sotto-debug.apk";
@@ -806,15 +808,16 @@ public class MainActivity extends BridgeActivity {
               }
             }
             if (build <= 0) continue;   // this repo has no readable release (private, missing or offline): try the next one
+            if (best != null && build <= best.getInt("build")) continue;
             JSONObject o = new JSONObject();
             o.put("type", "latest");
             o.put("build", build);
             o.put("url", url);
             o.put("size", size);
             o.put("changes", changes);
-            emitUpdate(o);
-            return;
+            best = o;
           }
+          if (best != null) { emitUpdate(best); return; }
           emitUpdate("checkerror", "Could not read the latest release from GitHub. Check your connection and try again.", 0);
         } catch (Exception e) {
           emitUpdate("checkerror", "Could not check for updates: " + e.getMessage(), 0);
