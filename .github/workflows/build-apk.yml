@@ -138,7 +138,6 @@ jobs:
       # source repo is private. Needs the secret RELEASES_TOKEN (see README, "Updates when the repo is private").
       - name: Mirror APK to the public releases repo
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           GH_REPO: Abid109/Sotto-releases
