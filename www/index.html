@@ -1266,6 +1266,8 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      max-height: 65vh;
+      overflow-y: auto;
       z-index: 30;
     }
     .attach-item {
@@ -1295,11 +1297,6 @@
     .attach-item-title { font-size: 13px; font-weight: 600; }
     .attach-item-sub { font-size: 11px; color: var(--muted); }
     .composer-tools { display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0; }
-    .composer-row .composer-more { display: none; }
-    .composer-row.has-text .composer-more { display: inline-flex; }
-    .composer-row.has-text:not(.tools-open) .composer-tools { display: none; }
-    .composer-more .ic { transition: transform .18s; }
-    .composer-row.tools-open .composer-more .ic { transform: rotate(180deg); }
     @media (max-width: 440px) { .composer-tools { gap: 6px; } }
     .composer textarea {
       flex: 1;
@@ -1312,24 +1309,25 @@
       line-height: 22px;
       resize: none;
       overflow-y: hidden;
-      border-radius: 14px;
+      border-radius: 22px;
       display: block;
     }
+    .composer textarea::placeholder { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .composer-btn {
-      width: 44px; height: 44px; border-radius: 14px;
+      width: 44px; height: 44px; border-radius: 50%;
       display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     @media (max-width: 440px) {
       .composer { padding: 8px 10px calc(12px + env(safe-area-inset-bottom)); }
       .composer-row { gap: 6px; }
-      .composer-btn { width: 40px; height: 40px; border-radius: 12px; }
-      .composer textarea { min-height: 40px; padding: 9px 12px; }
+      .composer-btn { width: 40px; height: 40px; }
+      .composer textarea { min-height: 40px; padding: 9px 16px; }
     }
     .composer-btn.ghost { border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); }
     .composer-btn.ghost:hover { background: var(--surface-hover); }
     .composer-btn.send { background: var(--accent); color: var(--accent-ink); }
     .rec-bar {
-      flex: 1; height: 44px; padding: 0 14px; border-radius: 14px;
+      flex: 1; height: 44px; padding: 0 16px; border-radius: 22px;
       background: var(--surface-alt); border: 1px solid var(--border);
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
@@ -2127,6 +2125,24 @@
                 <div class="attach-item-sub">Share documents or any file</div>
               </span>
             </button>
+            <button id="attachStickerBtn" class="attach-item" type="button">
+              <span class="attach-item-ic">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M21 12.5V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h6.5L21 12.5z"></path><path d="M21 12.5h-4.5a2 2 0 0 0-2 2V21"></path><circle cx="9" cy="10" r="1"></circle><circle cx="15" cy="10" r="1"></circle><path d="M8.5 14.5a4 4 0 0 0 4 1.5"></path></svg>
+              </span>
+              <span>
+                <div class="attach-item-title">Stickers &amp; GIFs</div>
+                <div class="attach-item-sub">Emoji, stickers and GIFs</div>
+              </span>
+            </button>
+            <button id="attachVoiceBtn" class="attach-item" type="button">
+              <span class="attach-item-ic">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              </span>
+              <span>
+                <div class="attach-item-title">Voice message</div>
+                <div class="attach-item-sub">Record and send audio</div>
+              </span>
+            </button>
           </div>
           <input id="mediaInput" type="file" accept="image/*,video/*" multiple class="hidden" />
           <input id="fileInput" type="file" class="hidden" />
@@ -2145,15 +2161,14 @@
             <button id="attachBtn" class="composer-btn ghost" type="button" aria-label="Share photo, video, or file" title="Attach photo, video, or file">
               <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
             </button>
-            <button id="stickerBtn" class="composer-btn ghost" type="button" aria-label="Stickers and GIFs" title="Stickers and GIFs">
+            <button id="stickerBtn" class="composer-btn ghost hidden" type="button" aria-label="Stickers and GIFs" title="Stickers and GIFs">
               <svg class="ic" viewBox="0 0 24 24"><path d="M21 12.5V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h6.5L21 12.5z"></path><path d="M21 12.5h-4.5a2 2 0 0 0-2 2V21"></path><circle cx="9" cy="10" r="1"></circle><circle cx="15" cy="10" r="1"></circle><path d="M8.5 14.5a4 4 0 0 0 4 1.5"></path></svg>
             </button>
-            <button id="recStartBtn" class="composer-btn ghost" type="button" aria-label="Record voice note" title="Record voice note">
+            <button id="recStartBtn" class="composer-btn ghost hidden" type="button" aria-label="Record voice note" title="Record voice note">
               <svg class="ic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
             </button>
             </div>
-            <button id="composerMoreBtn" class="composer-btn ghost composer-more" type="button" aria-label="Show attach, GIF and voice buttons" title="Show options"><svg class="ic" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"></polyline></svg></button>
-            <textarea id="msgInput" rows="1" enterkeyhint="send" placeholder="Encrypted message..."></textarea>
+            <textarea id="msgInput" rows="1" enterkeyhint="send" placeholder="Write an encrypted message..."></textarea>
             <button id="sendBtn" class="composer-btn send" type="button" aria-label="Send message" title="Send">
               <svg class="ic" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
@@ -12149,6 +12164,15 @@
         $('fileInput').click();
       };
 
+      $('attachStickerBtn').onclick = (e) => {
+        e.stopPropagation();
+        $('stickerBtn').click();
+      };
+      $('attachVoiceBtn').onclick = () => {
+        $('attachMenu').classList.add('hidden');
+        $('recStartBtn').click();
+      };
+
       // ---------- Camera, scan to PDF, PDF viewer ----------
       const overlayStack = [];
       function overlayOpened(fn) { overlayStack.push(fn); }
@@ -13149,28 +13173,8 @@
         const next = Math.min(120, Math.max(44, el.scrollHeight));
         el.style.height = next + 'px';
         el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden';
-        syncComposerTools();
       }
       // While typing, the attach / GIF / voice buttons fold away behind an arrow so the text box gets the room.
-      function syncComposerTools() {
-        const row = $('textComposer'), el = $('msgInput');
-        if (!row || !el) return;
-        const has = el.value.length > 0;
-        if (!has) row.classList.remove('tools-open');
-        row.classList.toggle('has-text', has);
-      }
-      (function wireComposerMore() {
-        const btn = $('composerMoreBtn'), row = $('textComposer');
-        if (!btn || !row) return;
-        btn.addEventListener('mousedown', (e) => e.preventDefault());
-        btn.addEventListener('click', () => {
-          const open = row.classList.toggle('tools-open');
-          btn.title = open ? 'Hide options' : 'Show options';
-          const f = $('msgInput'); if (f && document.activeElement !== f) { try { f.focus(); } catch {} }
-        });
-        $('msgInput').addEventListener('input', syncComposerTools);
-      })();
-
       // Keyboard height reported by the Android shell (CSS px). Needed on phones where the keyboard
       // covers the WebView instead of shrinking it. min() keeps it correct when the view did shrink.
       let nativeKb = 0;
