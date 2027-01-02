@@ -2635,7 +2635,6 @@
       const THEME_KEY = 'sotto_theme_v1';
       const SETTINGS_KEY = 'sotto_settings_v1';
       const CHAT_THEMES_KEY = 'sotto_chat_themes_v1';
-      const SERVER_URL_KEY = 'sotto_server_url_v1';
       const LOCAL_STORE_KEY = 'sotto_local_store_v1';
       const RECEIPTS_KEY = 'sotto_receipts_v1';
       const RECEIPTS_EPOCH_KEY = 'sotto_receipts_epoch_v1';
@@ -3023,8 +3022,6 @@
           if (n && !list.includes(n)) list.push(n);
         };
         // (a "?server=" link parameter used to be accepted here; a link must not be able to redirect the app to another server)
-        const saved = safeStorage.get(SERVER_URL_KEY);
-        if (saved) add(saved);
         if (isHttpOrigin(location.origin)) {
           add(location.origin);
           const csMatch = location.hostname.match(/^(.+)-(\d+)\.app\.github\.dev$/i);
@@ -4015,6 +4012,7 @@
       }
 
       function saveMsgToLocalCache(msg) {
+        if (msg.roomId === '__proto__' || msg.roomId === 'constructor' || msg.roomId === 'prototype') return;
         if ((msg.kind === 'image' || msg.kind === 'video' || msg.kind === 'file') && msg.ciphertext && !msg.deleted) {
           mediaVault.put(msg);
         }
@@ -5220,6 +5218,8 @@
       }
 
       function applyIncomingTyping(d) {
+        if (d?.roomId === '__proto__' || d?.roomId === 'constructor' || d?.roomId === 'prototype') return;
+        if (d?.userId === '__proto__' || d?.userId === 'constructor' || d?.userId === 'prototype') return;
         if (!d || !d.roomId || !d.userId || d.userId === state.identity.userId || !okKey(d.roomId, d.userId)) return;
         const room = state.rooms.find(r => r.id === d.roomId);
         if (!room || !(room.memberIds || []).includes(d.userId)) return;
@@ -5232,6 +5232,8 @@
       }
 
       function clearTypingFor(roomId, userId) {
+        if (roomId === '__proto__' || roomId === 'constructor' || roomId === 'prototype') return;
+        if (userId === '__proto__' || userId === 'constructor' || userId === 'prototype') return;
         if (!state.typing[roomId] || !state.typing[roomId][userId]) return;
         delete state.typing[roomId][userId];
         if (state.typingRec[roomId]) delete state.typingRec[roomId][userId];
@@ -5452,6 +5454,7 @@
             const room = state.rooms.find(r => r.id === payload.roomId);
             if (room && okKey(payload.targetUserId) && okKey(String(payload.keyVersion || room.keyVersion))) {
               const ver = String(payload.keyVersion || room.keyVersion);
+              if (ver === '__proto__' || ver === 'constructor' || ver === 'prototype') return true;
               if (!room.wrappedKeys[ver]) room.wrappedKeys[ver] = {};
               room.wrappedKeys[ver][payload.targetUserId] = payload.wrappedKeyEntry;
               const updated = hydrateMeshRoom(room);
@@ -6286,6 +6289,7 @@
       }
 
       function mergeRoomReactions(roomId, incomingMap) {
+        if (roomId === '__proto__' || roomId === 'constructor' || roomId === 'prototype') return;
         if (!roomId || !incomingMap || !okKey(roomId)) return;
         const store = loadLocalStore();
         if (!store.reactions[roomId]) store.reactions[roomId] = {};
@@ -6304,6 +6308,9 @@
       }
 
       function applyIncomingReaction(d) {
+        if (d?.roomId === '__proto__' || d?.roomId === 'constructor' || d?.roomId === 'prototype') return;
+        if (d?.msgId === '__proto__' || d?.msgId === 'constructor' || d?.msgId === 'prototype') return;
+        if (d?.emoji === '__proto__' || d?.emoji === 'constructor' || d?.emoji === 'prototype') return;
         if (!d || !d.roomId || !d.msgId || !d.emoji || !d.userId || !okKey(d.roomId, d.msgId, d.emoji)) return;
         const store = loadLocalStore();
         if (!store.reactions[d.roomId]) store.reactions[d.roomId] = {};
@@ -6334,6 +6341,8 @@
       }
 
       function applyIncomingDelete(d) {
+        if (d?.roomId === '__proto__' || d?.roomId === 'constructor' || d?.roomId === 'prototype') return;
+        if (d?.msgId === '__proto__' || d?.msgId === 'constructor' || d?.msgId === 'prototype') return;
         if (!d || !d.roomId || !d.msgId || !okKey(d.roomId, d.msgId)) return;
         const scope = d.scope === 'me' ? 'me' : 'everyone';
         const store = loadLocalStore();
